@@ -1,4 +1,44 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Papers | Dr. Mauricio Zambrano-Bigiarini</title><link>https://mzb.cl/publications/</link><atom:link href="https://mzb.cl/publications/index.xml" rel="self" type="application/rss+xml"/><description>Papers</description><generator>HugoBlox Kit (https://hugoblox.com)</generator><language>en-us</language><lastBuildDate>Thu, 02 Apr 2026 00:00:00 +0000</lastBuildDate><image><url>https://mzb.cl/media/icon_hu_edd58fc588fafe6f.png</url><title>Papers</title><link>https://mzb.cl/publications/</link></image><item><title>From grid to ground: how well do gridded products represent soil moisture dynamics in natural ecosystems during precipitation events?</title><link>https://mzb.cl/publications/2026-nunezibarra-from-grid/</link><pubDate>Thu, 02 Apr 2026 00:00:00 +0000</pubDate><guid>https://mzb.cl/publications/2026-nunezibarra-from-grid/</guid><description>&lt;section class="publication-conclusions" aria-labelledby="main-conclusions-heading"&gt;
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Papers | Dr. Mauricio Zambrano-Bigiarini</title><link>https://mzb.cl/publications/</link><atom:link href="https://mzb.cl/publications/index.xml" rel="self" type="application/rss+xml"/><description>Papers</description><generator>HugoBlox Kit (https://hugoblox.com)</generator><language>en-us</language><lastBuildDate>Tue, 01 Dec 2026 00:00:00 +0000</lastBuildDate><image><url>https://mzb.cl/media/icon_hu_edd58fc588fafe6f.png</url><title>Papers</title><link>https://mzb.cl/publications/</link></image><item><title>SPatial Efficiency And Kmoments (SPEAK): evaluating spatial consistency in (semi)distributed rainfall–runoff models</title><link>https://mzb.cl/publications/2026-moreno-spatial-efficiency/</link><pubDate>Tue, 01 Dec 2026 00:00:00 +0000</pubDate><guid>https://mzb.cl/publications/2026-moreno-spatial-efficiency/</guid><description>&lt;section class="publication-conclusions" aria-labelledby="main-conclusions-heading"&gt;
+&lt;h2 id="main-conclusions-heading"&gt;Main conclusions&lt;/h2&gt;
+&lt;ul&gt;&lt;li&gt;How well does a rainfall–runoff model reproduce the spatial pattern of evapotranspiration?&lt;/li&gt;&lt;li&gt;Across 43 Chilean catchments, calibrating the TUW model with streamflow alone yielded good runoff estimates but missed key features of evapotranspiration.&lt;/li&gt;&lt;li&gt;The new SPEAK metric and WSPAEF generally performed similarly when calibrated against GLEAM evapotranspiration.&lt;/li&gt;&lt;li&gt;SPEAK reduced errors compared with SPAEF in 28 of 43 catchments in the semi-distributed configuration and 17 of 43 with gridded forcing.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/section&gt;
+&lt;script&gt;
+document.addEventListener('DOMContentLoaded', function () {
+var conclusions = document.querySelector('.publication-conclusions');
+var articleMain = conclusions &amp;&amp; conclusions.closest('main');
+var details = articleMain &amp;&amp; articleMain.querySelector(':scope &gt; .max-w-prose.grid');
+if (details &amp;&amp; details.children.length &gt;= 2) {
+details.insertBefore(conclusions, details.children[2] || null);
+}
+});
+&lt;/script&gt;
+&lt;p&gt;&lt;strong&gt;Projects&lt;/strong&gt; — ANID-PCI 190018, ANID-Fondecyt Regular 1212071&lt;/p&gt;
+&lt;div id="citation" class="citation-block"&gt;&lt;strong&gt;Citation&lt;/strong&gt;&lt;br&gt;Moreno, M., Mendoza, P., Muñoz-Castro, E., Zambrano-Bigiarini, M., &amp;amp; Pizarro, A. (2026). SPatial Efficiency And Kmoments (SPEAK): evaluating spatial consistency in (semi)distributed rainfall–runoff models. &lt;em&gt;Hydrology and Earth System Sciences&lt;/em&gt;, &lt;em&gt;30&lt;/em&gt;(23), 7433–7453. &lt;a href="https://doi.org/10.5194/hess-30-7433-2026"&gt;https://doi.org/10.5194/hess-30-7433-2026&lt;/a&gt;&lt;/div&gt;
+&lt;figure&gt;
+&lt;img src="featured.png" alt="Maps of mean evapotranspiration and simulation errors for three calibration metrics in four Chilean catchments." loading="lazy"&gt;
+&lt;figcaption&gt;&lt;a href="https://doi.org/10.5194/hess-30-7433-2026"&gt;Figure 5 from Moreno et al. (2026)&lt;/a&gt;. &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;.&lt;/figcaption&gt;
+&lt;/figure&gt;</description></item><item><title>Daily snow depth in the Southern Andes (2010–2024): a quality-controlled dataset from Chile and Argentina</title><link>https://mzb.cl/publications/2026-caro-daily-snow/</link><pubDate>Mon, 28 Sep 2026 00:00:00 +0000</pubDate><guid>https://mzb.cl/publications/2026-caro-daily-snow/</guid><description>&lt;section class="publication-conclusions" aria-labelledby="main-conclusions-heading"&gt;
+&lt;h2 id="main-conclusions-heading"&gt;Main conclusions&lt;/h2&gt;
+&lt;ul&gt;&lt;li&gt;This open dataset brings together daily snow depth observations from 81 stations in Chile and Argentina between 2010 and 2024.&lt;/li&gt;&lt;li&gt;Correcting sensor offsets and removing implausible readings raised the physical consistency of records at selected Maipo stations from 87% to 95%.&lt;/li&gt;&lt;li&gt;Snow generally deepened from the Arid to the Wet Andes, but the highest stations did not always record the deepest snow.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/section&gt;
+&lt;script&gt;
+document.addEventListener('DOMContentLoaded', function () {
+var conclusions = document.querySelector('.publication-conclusions');
+var articleMain = conclusions &amp;&amp; conclusions.closest('main');
+var details = articleMain &amp;&amp; articleMain.querySelector(':scope &gt; .max-w-prose.grid');
+if (details &amp;&amp; details.children.length &gt;= 2) {
+details.insertBefore(conclusions, details.children[2] || null);
+}
+});
+&lt;/script&gt;
+&lt;p&gt;&lt;strong&gt;Projects&lt;/strong&gt; — ANID-FONDEF IT24I0092, ANID-Fondecyt Postdoctorado 3261164&lt;/p&gt;
+&lt;div id="citation" class="citation-block"&gt;&lt;strong&gt;Citation&lt;/strong&gt;&lt;br&gt;Caro, A., Medina, J., Saavedra, F., Gimeno, F., Huenante, J., Masiokas, M., Orrego, C., Hernández, A., McPhee, J., Pitte, P., Krogh, S., Farías-Barahona, D., Bulovic, N., Irarrázaval, I., MacDonell, S., Zambrano-Bigiarini, M., &amp;amp; Romero, C. (2026). Daily snow depth in the Southern Andes (2010–2024): a quality-controlled dataset from Chile and Argentina. &lt;em&gt;Earth System Science Data&lt;/em&gt;, &lt;em&gt;18&lt;/em&gt;(9), 7097–7123. &lt;a href="https://doi.org/10.5194/essd-18-7097-2026"&gt;https://doi.org/10.5194/essd-18-7097-2026&lt;/a&gt;&lt;/div&gt;
+&lt;figure&gt;
+&lt;img src="featured.png" alt="Snow depth stations in Chile and Argentina and daily measurements from selected sites in the Southern Andes." loading="lazy"&gt;
+&lt;figcaption&gt;&lt;a href="https://doi.org/10.5194/essd-18-7097-2026"&gt;Figure 4 from Caro et al. (2026)&lt;/a&gt;. &lt;a href="https://creativecommons.org/licenses/by/4.0/"&gt;CC BY 4.0&lt;/a&gt;. Basemap © Esri, Maxar, Earthstar Geographics, and the GIS User Community.&lt;/figcaption&gt;
+&lt;/figure&gt;</description></item><item><title>From grid to ground: how well do gridded products represent soil moisture dynamics in natural ecosystems during precipitation events?</title><link>https://mzb.cl/publications/2026-nunezibarra-from-grid/</link><pubDate>Thu, 02 Apr 2026 00:00:00 +0000</pubDate><guid>https://mzb.cl/publications/2026-nunezibarra-from-grid/</guid><description>&lt;section class="publication-conclusions" aria-labelledby="main-conclusions-heading"&gt;
 &lt;h2 id="main-conclusions-heading"&gt;Main conclusions&lt;/h2&gt;
 &lt;ul&gt;&lt;li&gt;Reliable soil moisture data are essential for understanding land–atmosphere exchanges and hydrological variability, yet their accuracy remains uncertain in many Southern Hemisphere regions.&lt;/li&gt;&lt;li&gt;This study evaluated four widely used gridded datasets against field observations across contrasting climates in Chile.&lt;/li&gt;&lt;li&gt;Reanalysis-based products performed most consistently overall, while all datasets showed limitations in reproducing soil moisture responses under dry antecedent conditions.&lt;/li&gt;
 &lt;/ul&gt;
