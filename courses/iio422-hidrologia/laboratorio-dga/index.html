@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Laboratorio hidrológico · IIO422 · UFRO</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="vendor/dygraph.min.css">
+<link rel="stylesheet" href="lab.css">
+<script src="vendor/dygraph.min.js" defer></script>
+<script type="module" src="lab.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="bar">
+      <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M2 23 13 8l7 10 6-8 12 13M2 28q5-5 12-1t12 0 12 0M2 34q5-5 12-1t12 0 12 0"/></svg>IIO422 <span>Hidrología · UFRO</span></div>
+      <a href="../">← Volver al curso</a>
+    </div>
+    <h1>Laboratorio hidrológico</h1>
+    <p>Series históricas de la Dirección General de Aguas · Chile</p>
+  </div>
+  <svg id="contours" viewBox="0 0 700 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+</header>
+<nav aria-label="Análisis"><div class="wrap">
+  <button data-tab="series" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 19h20M3 15l5-7 4 5 5-10 4 8"/></svg>Exploración</button>
+  <button data-tab="climate"><svg viewBox="0 0 24 24"><path d="M4 20v-6m6 6V9m6 11v-5m5 5V9M2 9l7-6 7 6 6-6"/></svg>Climograma</button>
+  <button data-tab="pq"><svg viewBox="0 0 24 24"><path d="M4 3v6m5-6v3m5-3v8m5-8v5M2 20q5 0 8-6t5 0 7 5"/></svg>Precipitación y caudal</button>
+  <button data-tab="extremes"><svg viewBox="0 0 24 24"><path d="M3 19h18M4 15l5-11 5 11 4-6 3 6M2 4h20"/></svg>Extremos anuales</button>
+</div></nav>
+<main class="wrap">
+  <form id="controls" class="panel">
+    <h2>Selección de datos</h2>
+    <fieldset id="fields" disabled>
+      <label id="varLabel">Variable<select id="variable"></select></label>
+      <div id="station"></div>
+      <div id="other"></div>
+      <label id="tempLabel" hidden>Temperatura<select id="temperature"></select></label>
+      <label id="viewLabel" hidden>Visualización<select id="view"><option value="monthly">Régimen mensual</option><option value="original">Serie diaria</option></select></label>
+      <label id="monthLabel" hidden>Mes inicial<select id="month"><option value="1">Enero</option><option value="4">Abril</option><option value="10">Octubre</option></select></label>
+      <div class="pair"><label>Desde<input type="date" id="from" required></label><label>Hasta<input type="date" id="to" required></label></div>
+      <div id="period"></div>
+      <div id="annual" hidden>
+        <label>Extremo<select id="tail"><option value="high">Máximos anuales</option><option value="low">Mínimos anuales</option></select></label>
+        <label id="coverageLabel">Cobertura mínima anual (%)<input type="number" id="coverage" min="0" max="100" value="90" required></label>
+        <label>Distribución<select id="family"><option value="gev">GEV</option><option value="lp">Log-Pearson III</option><option value="ln">Log-normal</option></select></label>
+        <label>Estimación<select id="method"><option value="pwm">PWM · L-momentos</option><option value="mom">MOM · Momentos</option><option value="mle">MLE · Máxima verosimilitud</option></select></label>
+        <label>Prueba de ajuste<select id="test"><option value="ks">Kolmogorov–Smirnov</option><option value="ad">Anderson–Darling</option></select></label>
+        <div class="pair"><label>Significancia<select id="alpha"><option>5%</option><option>1%</option><option>10%</option></select></label>
+        <label>Criterio<select id="criterion"><option>AICc</option><option>AIC</option><option>BIC</option></select></label></div>
+      </div>
+      <button class="primary" id="run">Actualizar gráfico</button>
+    </fieldset>
+  </form>
+  <section id="results" aria-label="Resultados">
+    <div id="status" role="status">Cargando estaciones…</div>
+    <article id="chartPanel" class="panel" hidden>
+      <div class="row"><div><small id="kicker"></small><h2 id="heading"></h2></div><button id="download">↓ CSV</button></div>
+      <p id="meta"></p>
+      <div id="legend"></div>
+      <div id="chart"></div>
+      <div id="zoom" class="row"><span>Arrastra para ampliar · Doble clic para volver</span><button id="reset">Restablecer</button></div>
+      <p id="note"></p>
+    </article>
+    <div id="summary" class="panel" hidden></div>
+    <div id="fit" class="panel" hidden></div>
+    <details class="panel">
+      <summary>Datos y métodos</summary>
+      <p>Fuente DGA, archivos del 19 de diciembre de 2026. Cada estación tiene su propio período. Los días sin medición se mantienen vacíos. Se excluyen lluvias negativas y temperaturas fuera de −60 a 60 °C como filtro exploratorio. Verifica valores atípicos antes de sacar conclusiones.</p>
+      <p>El climograma usa la media de totales mensuales de lluvia y de temperaturas medias mensuales. El régimen P–Q muestra medianas y cuartiles. Solo se incluyen meses completos comunes. Comprueba que la estación de lluvia represente la cuenca elegida.</p>
+      <p>Los extremos corresponden a años calendario. La cobertura se calcula sobre 365 o 366 días. Con 0 % basta una observación. En pozos, los extremos reflejan únicamente las visitas efectuadas. Las fechas indican la primera ocurrencia del extremo.</p>
+      <p>El ajuste requiere 10 años válidos. Se supone independencia y estacionariedad. Los empates, el redondeo y las lagunas afectan la interpretación. Para mínimos GEV se ajusta el negativo y se vuelve a la escala original. Para las familias logarítmicas se exige positividad y se usa ln. MLE restringe k de GEV a menos de 0,5 y la asimetría absoluta de Log-Pearson III a menos de √2 para evitar singularidades.</p>
+      <p>La prueba usa 199 réplicas de bootstrap paramétrico con reajuste y semilla 422. El valor p es aproximado. Se omite si falla más del 5 % de los reajustes. AIC, AICc y BIC comparan ajustes por máxima verosimilitud sobre la misma muestra. Los períodos de retorno largos implican extrapolación.</p>
+      <p><a href="plots.R">Gráficos en R</a> · <a href="frequency.R">Análisis de frecuencia en R</a> · <a href="vendor/credits.txt">Software y licencias</a></p>
+    </details>
+  </section>
+</main>
+<footer class="wrap">IIO422 · Universidad de La Frontera <span>Dygraphs · hydroTSM · webR</span></footer>
+</body>
+</html>

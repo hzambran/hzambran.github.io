@@ -1,0 +1,2 @@
+# Compressed station series must survive checkouts without newline conversion.
+*.bin binary
