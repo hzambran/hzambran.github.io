@@ -176,3 +176,65 @@ drought <- function(values, months, years, first, last, balance) {
   z[!is.finite(z)] <- NA_real_
   z
 } # drought
+
+# Exact two-sided null for short series, conditional on the observed ties.
+# Inserting each new group of equal values adds a Wilcoxon inversion count.
+mk.exact <- function(s, sizes) {
+  prob <- 1
+  seen <- sizes[1]
+  for (m in sizes[-1]) {
+    mass <- stats::dwilcox(0:(seen * m), seen, m)
+    next.prob <- numeric(length(prob) + length(mass) - 1L)
+    for (i in seq_along(mass)) {
+      j <- seq_along(prob) + i - 1L
+      next.prob[j] <- next.prob[j] + mass[i] * prob
+    }
+    prob <- next.prob
+    seen <- seen + m
+  }
+  # S is the number of comparable pairs minus twice the inversions.
+  pairs <- length(prob) - 1L
+  min(1, sum(prob[abs(pairs - 2 * (0:pairs)) >= abs(s)]))
+} # mk.exact
+
+# Rows are valid annual observations in chronological order. Centre the
+# fitted line on the first observed year to avoid a remote intercept.
+annual.trend <- function(year, x) {
+  n <- length(x)
+  if (n < 2L) return(rep(NA_real_, 5L))
+  stopifnot(all(diff(year) > 0), all(is.finite(x)))
+  pairs <- utils::combn(n, 2L)
+  i <- pairs[1, ]
+  j <- pairs[2, ]
+  delta <- x[j] - x[i]
+  slope <- stats::median(delta / (year[j] - year[i]))
+  level <- stats::median(x - slope * (year - year[1]))
+  s <- sum(sign(delta))
+  sizes <- tabulate(match(x, unique(x)))
+  if (length(sizes) == 1L) return(c(slope, level, s, NA_real_, NA_real_))
+
+  # Kendall's tau-b and a tie-corrected variance for unique calendar years.
+  tau <- s / sqrt(length(delta) * sum(delta != 0))
+  p <- NA_real_
+  if (n >= 10L) {
+    variance <- (n * (n - 1) * (2 * n + 5) -
+                 sum(sizes * (sizes - 1) * (2 * sizes + 5))) / 18
+    z <- max(abs(s) - 1, 0) / sqrt(variance)
+    p <- 2 * stats::pnorm(-z)
+  } else if (n >= 3L) {
+    p <- mk.exact(s, sizes)
+  }
+  c(slope, level, s, tau, p)
+} # annual.trend
+
+# One webR call per station. Adjust only the tests that could be performed.
+station.trends <- function(year, x, counts) {
+  group <- rep(seq_along(counts), counts)
+  results <- vapply(split(seq_along(x), group), function(i) {
+    annual.trend(year[i], x[i])
+  }, numeric(5))
+  adjusted <- rep(NA_real_, ncol(results))
+  ok <- is.finite(results[5, ])
+  adjusted[ok] <- stats::p.adjust(results[5, ok], method = "BH")
+  as.numeric(rbind(results, adjusted))
+} # station.trends

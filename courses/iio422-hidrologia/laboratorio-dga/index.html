@@ -102,8 +102,17 @@
       </div>
       <p class="hint" id="sheetMeta"></p>
       <div class="sheetTools">
-        <h3>Medias de los valores anuales</h3>
+        <h3>Medias y tendencias anuales</h3>
         <select id="familyFilter" aria-label="Grupo de índices"></select>
+      </div>
+      <div class="trendSettings">
+        <label>Significancia (α)
+          <select id="trendAlpha"><option value="0.01">1 %</option><option value="0.05" selected>5 %</option><option value="0.10">10 %</option></select>
+        </label>
+        <label>Valores p
+          <select id="trendCorrection"><option value="raw">Por índice</option><option value="bh">Benjamini–Hochberg</option></select>
+        </label>
+        <span id="trendCount" role="status"></span>
       </div>
       <p class="hint" id="sheetCount" aria-live="polite"></p>
       <div id="cards" role="group" aria-label="Índices y medias anuales"></div>
@@ -120,6 +129,7 @@
         <strong id="meanLine"></strong>
         <a href="#sheet">↑ Volver a la ficha</a>
       </div>
+      <div id="trendPanel" hidden></div>
       <div id="legend"></div>
       <div id="chart"></div>
       <div id="zoom" class="row"><span>Arrastra para ampliar · Doble clic para volver</span><button id="reset">Restablecer</button></div>
@@ -137,7 +147,10 @@
       <p>Las IDF ajustan una GEV por duración con L-momentos. Se usan sumas móviles de días completos asignadas al año en que termina cada ventana. No son máximos horarios. El intervalo medio supone eventos Poisson y usa F = exp(−1/T). Con excedencia anual, F = 1 − 1/T y T = 1 corresponde al límite inferior, sin cuantil interior.</p>
       <p><a href="https://www.climdex.org/learn/indices/">Climdex</a> · Se usan series del mismo código DGA. Se admiten hasta 3 días ausentes por mes y 15 por año o temporada, sin rellenar. SPI y SPEI exigen meses completos. Las rachas se cuentan dentro de cada período. Los períodos parciales se omiten. Los percentiles usan cuantiles de tipo 8 y una base editable independiente del intervalo mostrado. Elige preferentemente 30 años representativos. La base requiere 10 años como mínimo y un 70 % de días válidos. El 29 de febrero usa los umbrales del 28. Las olas de calor siguen el criterio de excedencia de <a href="https://climpact-sci.org/assets/climpact2-user-guide.pdf">ClimPACT</a> para TX90 y TN90. Consulta las <a href="indices.js">fórmulas</a>.</p>
       <p>La ficha asigna el mismo peso a cada año válido de cada índice. Los extremos, rangos y medias anuales se calculan con los datos diarios. SPI y SPEI muestran la media de los 12 índices mensuales de la escala indicada, solo en años con los 12 valores. Las temporadas se identifican por el año de inicio. Cada serie comienza y termina según sus propias observaciones.</p>
-      <p><a href="plots.R">Gráficos en R</a> · <a href="frequency.R">Análisis de frecuencia en R</a> · <a href="vendor/credits.txt">Software y licencias</a></p>
+      <p><b>Tendencias anuales.</b> La pendiente de Sen es la mediana de las pendientes entre pares de años válidos. La recta usa la mediana de los residuos como intercepto y se limita al primer y al último año observado. Los años ausentes conservan su distancia temporal. En índices porcentuales se muestran puntos porcentuales (pp).</p>
+      <p>La prueba bilateral de Mann–Kendall evalúa la tendencia monótona. Entre 3 y 9 años se usa la distribución exacta con empates. Desde 10 años se aplica la aproximación normal con correcciones por empates y continuidad. No se prueba una serie constante. Con dos años solo se estima la pendiente. La prueba supone independencia entre años y la autocorrelación puede alterar el valor p.</p>
+      <p>Se considera significativa una tendencia si p ≤ α. El ajuste opcional de Benjamini–Hochberg se aplica a todas las pruebas válidas de la estación, incluso al filtrar por grupo. Se usa el período de análisis seleccionado. El zoom no modifica el ajuste.</p>
+      <p><a href="plots.R">Gráficos en R</a> · <a href="frequency.R">Frecuencias y tendencias en R</a> · <a href="vendor/credits.txt">Software y licencias</a></p>
     </details>
   </section>
 </main>

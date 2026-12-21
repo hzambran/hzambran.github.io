@@ -41,7 +41,7 @@ function clear() {
   $('chart').replaceChildren();
   $('legend').textContent = '';
   sheet = null;
-  for (const id of ['chartPanel','summary','fit','sheet','indexTools']) $(id).hidden = true;
+  for (const id of ['chartPanel','summary','fit','sheet','indexTools','trendPanel']) $(id).hidden = true;
   status(prompts[tab]);
 }
 
@@ -326,7 +326,7 @@ function summary(rows,unit) {
   $('summary').hidden = false;
 }
 
-function draw(rows, title, unit, annual, well, average) {
+function draw(rows, title, unit, annual, well, average, trend) {
   $('chart').className = '';
   $('zoom').hidden = false;
   const points = annual || well || rows.length < 30;
@@ -344,6 +344,11 @@ function draw(rows, title, unit, annual, well, average) {
     }
     return ticks;
   };
+  // Keep gaps in the observations. Fit only across the observed year span.
+  const fitted = trend && Number.isFinite(trend.slope);
+  if (fitted) {
+    for (const row of rows) row.push(fittedValue(trend,row[0]));
+  }
   graph = new Dygraph($('chart'),rows,{
     underlayCallback: Number.isFinite(average) ? (ctx,area,g)=>{
       const y = g.toDomYCoord(average);
@@ -357,9 +362,11 @@ function draw(rows, title, unit, annual, well, average) {
       ctx.stroke();
       ctx.restore();
     } : null,
-    labels:['Fecha',title],labelsDiv:$('legend'),legend:'always',labelsUTC:true,
+    labels:fitted?['Fecha',title,'Sen']:['Fecha',title],
+    series:fitted?{Sen:{drawPoints:false,strokeWidth:2.5,strokePattern:significant(trend)?null:[4,4]}}:{},
+    labelsDiv:$('legend'),legend:'always',labelsUTC:true,
     dateWindow:rows.length === 1 ? [+rows[0][0]-span,+rows[0][0]+span] : null,
-    colors:['#007c82'],strokeWidth:well && !annual ? 0 : 1.4,drawPoints:points,pointSize:3,
+    colors:['#007c82','#7545b5'],strokeWidth:well && !annual ? 0 : 1.4,drawPoints:points,pointSize:3,
     fillGraph:!points,fillAlpha:0.16,gridLineColor:'#deeaef',gridLineWidth:1,
     showRangeSelector:rows.length>2 && !well,rangeSelectorHeight:38,rangeSelectorPlotStrokeColor:'#1a8186',
     rangeSelectorPlotFillColor:'#a8d7d7',rangeSelectorPlotFillGradientColor:'#e4f5f5',
@@ -657,6 +664,15 @@ async function buildSheet(start,end) {
   }
   sheet = {station,entries,missing,first,last,start,end,estimated};
   const ready = [...entries.values()].filter(item=>item.valid.length);
+  if (ready.length) {
+    status('Calculando tendencias anuales en R…');
+    try {
+      await calculateTrends(ready);
+    } catch (error) {
+      console.warn(error.message);
+      sheet.trendError = true;
+    }
+  }
   $('sheetName').textContent = station.name+' · '+station.id;
   $('sheetMeta').textContent = display(start)+' – '+display(end)+' · Base '+first+'–'+last+
     (estimated?' · Tmedia estimada con Tmín y Tmáx':'');
@@ -664,6 +680,10 @@ async function buildSheet(start,end) {
   const groups = [...new Set(ready.map(item=>item.group))];
   options('familyFilter',[['','Todos ('+ready.length+')'],...groups.map(g=>[g,g+' ('+ready.filter(r=>r.group===g).length+')'])],'');
   $('familyFilter').onchange = ()=>renderCards(ready);
+  $('trendAlpha').onchange = $('trendCorrection').onchange = ()=>{
+    renderCards(ready);
+    showIndex(val('index'),$('monthlyMode').getAttribute('aria-pressed')==='true');
+  };
   $('familyFilter').disabled = !ready.length;
   $('sheetCSV').disabled = !ready.length;
   $('sheetCSV').onclick = ()=>exportSheet(ready);
@@ -684,25 +704,103 @@ async function buildSheet(start,end) {
   showIndex(val('index'));
 }
 
+// Transfer only complete year/value pairs, once per station. Keep full
+// precision for the tests, line coordinates and downloads.
+async function calculateTrends(items) {
+  const rows = items.flatMap(item=>item.valid);
+  const year = rows.map(row=>row[0].getUTCFullYear());
+  const x = rows.map(row=>row[1]);
+  const counts = items.map(item=>item.valid.length);
+  const results = await runR('station.trends(year, x, counts)',{year,x,counts});
+  if (results.length!==6*items.length) throw new Error('Resultados de tendencia incompletos.');
+  items.forEach((item,i)=>{
+    const [slope,level,s,tau,p,bh] = results.slice(i*6,i*6+6);
+    const first = item.valid[0][0].getUTCFullYear();
+    const last = item.valid.at(-1)[0].getUTCFullYear();
+    item.trend = {slope,level,s,tau,p,bh,first,last};
+  });
+}
+
+function fittedValue(trend,date) {
+  const year = date.getUTCFullYear();
+  if (!Number.isFinite(trend?.slope) || year<trend.first || year>trend.last) return null;
+  return trend.level+trend.slope*(year-trend.first);
+}
+
+const adjusted = ()=>val('trendCorrection')==='bh';
+const testP = trend=>adjusted()?trend.bh:trend.p;
+const significant = trend=>Number.isFinite(testP(trend)) && testP(trend)<=Number(val('trendAlpha'));
+const slopeUnit = unit=>unit==='%'?'pp':unit.includes('/')?'('+unit+')':unit;
+const signed = x=>(x>0?'+':'')+(x!==0 && Math.abs(x)<0.0001?x.toExponential(2).replace('.',','):fmt(x,4));
+const pText = p=>p<0.0001?'&lt; 0,0001':'= '+fmt(p,4);
+
+function trendLabel({trend,valid}) {
+  if (!trend) return 'Tendencia no disponible';
+  if (valid.length<2) return 'Faltan años';
+  if (!Number.isFinite(trend.tau)) return 'Serie constante';
+  if (valid.length<3) return 'Solo dos años';
+  if (!significant(trend)) return 'No significativa';
+  return trend.s>0?'Aumento significativo':'Descenso significativo';
+}
+
+function trendCard(item) {
+  const {trend:t,def} = item;
+  const badge = t && significant(t)?' significant':'';
+  const slope = Number.isFinite(t?.slope)?'Sen '+signed(t.slope)+' '+slopeUnit(def.unit)+'/año':'';
+  return '<span class="trendCard'+badge+'"><span>'+slope+'</span><span>'+trendLabel(item)+'</span></span>';
+}
+
+function renderTrend(item) {
+  const {trend:t,valid,def} = item;
+  const panel = $('trendPanel');
+  panel.className = '';
+  if (!Number.isFinite(t?.slope)) {
+    panel.textContent = t?'Se necesitan dos años válidos para estimar la pendiente de Sen.':'Tendencia no disponible.';
+    return;
+  }
+  const unit = slopeUnit(def.unit);
+  const tested = Number.isFinite(t.p);
+  if (significant(t)) panel.className = 'significant';
+  const method = valid.length<10?'exacta':'aproximación normal';
+  const stats = tested ? 'S = '+t.s+' · τ<sub>b</sub> = '+fmt(t.tau,3)+' · p '+pText(t.p)+
+    (adjusted()?' · p ajustado '+pText(t.bh):'') : 'Prueba no aplicable';
+  panel.innerHTML = '<div><b>Pendiente de Sen</b><strong>'+signed(t.slope)+' '+unit+'/año</strong>'+
+    '<span>'+signed(10*t.slope)+' '+unit+'/década</span></div>'+
+    '<div><b>Mann–Kendall · '+valid.length+' años</b><strong>'+trendLabel(item)+'</strong>'+
+    '<span>'+stats+'</span></div>'+
+    '<div><b>'+t.first+'–'+t.last+'</b><span>'+(tested?'Prueba bilateral · '+method+
+    '<br>α = '+label('trendAlpha')+(adjusted()?' · Ajuste BH':' · Por índice'):
+    'Se requieren al menos tres años con variación.')+'</span></div>';
+}
+
 // Preserve missing years as gaps, including in the small charts.
-function sparkline({annual,valid,average}) {
+function sparkline({annual,valid,trend}) {
   const values = valid.map(r=>r[1]);
+  const fitted = Number.isFinite(trend?.slope);
+  if (fitted) values.push(trend.level,fittedValue(trend,valid.at(-1)[0]));
   const low = Math.min(...values), high = Math.max(...values);
   const y = x=>high===low?15:27-24*(x-low)/(high-low);
-  const points = annual.map(([,x],i)=>x===null?null:
-    [annual.length===1?42:2+80*i/(annual.length-1),y(x)]);
+  const start = annual[0][0].getUTCFullYear();
+  const width = annual.at(-1)[0].getUTCFullYear()-start;
+  const pos = year=>width?2+80*(year-start)/width:42;
+  const points = annual.map(([date,x])=>x===null?null:[pos(date.getUTCFullYear()),y(x)]);
   const path = points.map((p,i)=>p?(points[i-1]?'L':'M')+p.join(' '):'').join(' ');
   const isolated = points.map((p,i)=>p && !points[i-1] && !points[i+1]?
     '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="1.5"/>':'').join('');
-  return '<svg viewBox="0 0 84 30" aria-hidden="true"><path stroke-dasharray="3 3" opacity=".45" d="M0 '+y(average)+'h84"/>'+
-    '<path d="'+path+'"/>'+isolated+'</svg>';
+  const line = fitted?'<path stroke="#7545b5" stroke-dasharray="'+(significant(trend)?'none':'3 3')+
+    '" d="M'+pos(trend.first)+' '+y(trend.level)+'L'+pos(trend.last)+' '+y(fittedValue(trend,valid.at(-1)[0]))+'"/>':'';
+  return '<svg viewBox="0 0 84 30" aria-hidden="true"><path d="'+path+'"/>'+isolated+line+'</svg>';
 }
 
 function renderCards(ready) {
   const group = val('familyFilter');
   const visible = ready.filter(r=>!group || r.group===group);
   const colors = {'Precipitación':'#18609b','Sequía':'#845518','Temperatura':'#ac481f','Olas de calor y frío':'#734695'};
-  $('sheetCount').textContent = ready.length ? 'Cada año válido tiene el mismo peso. Selecciona un índice para ver su evolución.' :
+  const tested = visible.filter(item=>Number.isFinite(item.trend?.p));
+  const count = tested.filter(item=>significant(item.trend)).length;
+  $('trendCount').textContent = sheet.trendError?'No se pudieron calcular las tendencias en R. Vuelve a calcular la ficha.':
+    tested.length?count+' de '+tested.length+' tendencias significativas':'Sin series aptas para la prueba';
+  $('sheetCount').textContent = ready.length ? 'La recta de Sen en violeta es continua si la tendencia es significativa y discontinua en los demás casos. Selecciona un índice para ver la prueba de Mann–Kendall.' :
     'Sin años válidos. Amplía el período o revisa la base de referencia.';
   $('cards').replaceChildren(...visible.map(item=>{
     const {def,average,valid,param} = item;
@@ -716,7 +814,7 @@ function renderCards(ready) {
       def.id==='TXbdTNbd'?def.title+' · ≥ '+param+' días':def.title+(def.param?' · '+fmt(param)+' °C':'');
     btn.innerHTML = '<span class="row"><b>'+def.id+'</b><span class="count">'+valid.length+(valid.length===1?' año':' años')+' · '+range+
       '</span></span><span class="caption"></span><span class="row"><strong>'+fmt(average,def.unit==='σ'?3:2)+
-      ' <span class="unit">'+def.unit+'</span></strong>'+sparkline(item)+'</span>';
+      ' <span class="unit">'+def.unit+'</span></strong>'+sparkline(item)+'</span>'+trendCard(item);
     btn.querySelector('.caption').textContent = title;
     btn.onclick = ()=>{
       $('index').value = def.id;
@@ -730,12 +828,15 @@ function renderCards(ready) {
 // Export the unrounded annual values alongside the mean for reproducibility.
 function exportSheet(ready) {
   const years = [...new Set(ready.flatMap(r=>r.annual.map(row=>row[0].getUTCFullYear())))].sort();
-  const rows = ready.map(({def,annual,average,param,valid})=>{
+  const rows = ready.map(({def,annual,average,param,valid,trend:t})=>{
     const values = new Map(annual.map(([date,x])=>[date.getUTCFullYear(),x]));
     return [sheet.station.id,def.id,def.unit,param,def.base?sheet.first:'',def.base?sheet.last:'',
-            valid.length,average,...years.map(y=>values.get(y))].join(',');
+            valid.length,average,...years.map(y=>values.get(y)),slopeUnit(def.unit)+'/año',
+            t?.slope,t?.first,t?.level,t?.s,t?.tau,t?.p,t?.bh,val('trendAlpha'),val('trendCorrection'),
+            Number.isFinite(t?.p)?Number(significant(t)):null].map(v=>Number.isNaN(v)?'':v).join(',');
   });
-  download([['codigo','indice','unidad','parametro','base_desde','base_hasta','anios_validos','media',...years].join(','),
+  download([['codigo','indice','unidad','parametro','base_desde','base_hasta','anios_validos','media',...years,
+    'unidad_sen','pendiente_sen','primer_anio','sen_primer_anio','S','tau_b','p_mk','p_bh','alfa','ajuste','significativa'].join(','),
             ...rows].join('\n'),sheet.station.id+'-Climdex-anual');
 }
 
@@ -776,13 +877,16 @@ function showIndex(id,monthly=false) {
     period==='month'?'Los extremos, rangos y medias se calculan con las observaciones diarias de cada período.':
     'Se excluyen los años con más de 15 días sin datos. Las lagunas interrumpen las rachas.');
   const points = output.map(([date,x])=>[monthly?date:new Date(Date.UTC(date.getUTCFullYear(),0,1)),x]);
-  draw(points,id,unit,!monthly,false,monthly?undefined:average);
+  $('trendPanel').hidden = monthly;
+  if (!monthly) renderTrend(item);
+  draw(points,id,unit,!monthly,false,monthly?undefined:average,monthly?null:item.trend);
   const detail = output.map(([date,x,missing])=>[stamp(date),fmt(x,4),missing]);
   const periods = monthly ? (output.length===1?' mes':' meses') : (output.length===1?' año':' años');
   $('summary').innerHTML = '<h2>'+output.filter(r=>r[1]!==null).length+' de '+output.length+periods+' con resultado</h2>'+
     '<p class="hint">Se omiten los períodos parciales. El año indica el inicio del período. El guion indica datos insuficientes o índice indefinido.</p>'+
     table([monthly?'Mes':'Año',id+' ('+unit+')','Días no válidos'],detail);
   $('download').textContent = '↓ CSV';
-  $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos',
-    ...output.map(([date,x,n])=>[stamp(date),x,n].join(','))].join('\n'),station.id+'-'+id+(monthly?'-mensual':'-anual'));
+  $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos'+(monthly?'':',sen_estimado'),
+    ...output.map(([date,x,n])=>[stamp(date),x,n,...(monthly?[]:[fittedValue(item.trend,date)])].join(','))].join('\n'),
+    station.id+'-'+id+(monthly?'-mensual':'-anual'));
 }
