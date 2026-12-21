@@ -1,5 +1,7 @@
 import {fetchFile, runR} from './engine.js';
 
+import {indices,compute} from './indices.js';
+const tempSites = new Map();
 const $ = id => document.getElementById(id);
 const val = id => $(id).value;
 const label = id => $(id).selectedOptions[0].text;
@@ -15,6 +17,8 @@ const prompts = {
   series:'Actualiza el gráfico para explorar la serie y revisar su cobertura.',
   climate:'Construye el climograma para comparar los meses más lluviosos con los más cálidos.',
   pq:'Compara las estaciones para explorar cómo responde el caudal a la lluvia.',
+  idf:'Estima intensidades de lluvia para duraciones de 1 a 3 días.',
+  indices:'Selecciona un índice para explorar su evolución.',
   extremes:'Analiza los extremos para comprobar cómo cambia el ajuste al variar la cobertura anual.'
 };
 const tabs = [...document.querySelectorAll('nav button')];
@@ -68,7 +72,7 @@ function stationPicker(container, title, list, initial, key) {
   $(container).querySelector('.openMap').onclick = async () => {
     try {
       const {openMap} = await import('./map.js');
-      await openMap({catalog, variables, tab, key, list, code:val(select), load, choose(id,variable) {
+      await openMap({catalog, variables, tab, key, list, code:val(select), load, choose(id,variable,from,to) {
         if (tab === 'series' || tab === 'extremes') {
           lastStation[variable] = id;
           if (variable !== key) {
@@ -82,7 +86,16 @@ function stationPicker(container, title, list, initial, key) {
           $(select).value = id;
           stationChanged();
         }
-        if (tab === 'series') run();
+        if ($('run').disabled) return;
+        if (from || to) {
+          const a = Math.max(range[0],from?Date.parse(from):range[0]);
+          const b = Math.min(range[1],to?Date.parse(to):range[1]);
+          if (a>b) return status('El filtro no coincide con el período común. Revisa las fechas.',true);
+          $('from').value = iso(a);
+          $('to').value = iso(b);
+          for (const btn of $('period').children) btn.setAttribute('aria-pressed',false);
+        }
+        if (tab==='series') run();
       }});
     } catch (error) {
       $('stationMap').close();
@@ -92,51 +105,132 @@ function stationPicker(container, title, list, initial, key) {
   };
 }
 
+// Great-circle distance, with overlapping station records required.
+function distance(a,b) {
+  const rad = Math.PI/180;
+  const h = Math.sin((b.lat-a.lat)*rad/2)**2 +
+    Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin((b.lon-a.lon)*rad/2)**2;
+  return 12742*Math.asin(Math.sqrt(h));
+}
+
+function closest(anchor,keys) {
+  if (!anchor) return;
+  let best, km = Infinity;
+  for (const s of catalog[keys[0]]) {
+    const dist = distance(anchor,s);
+    if (dist>km || (dist===km && s.id!==anchor.id)) continue;
+    const rows = [anchor,s,...keys.slice(1).map(k=>lookup(k,s.id))];
+    if (rows.includes(undefined) || Math.max(...rows.map(r=>Date.parse(r.start))) >
+                                    Math.min(...rows.map(r=>Date.parse(r.end)))) continue;
+    best = s;
+    km = dist;
+  }
+  return best;
+}
+const lookup = (key,id)=>catalog[key]?.find(s=>s.id===id);
+const enabled = id=>$(id).checked;
+
 function configure() {
-  const pair = tab === 'pq', climate = tab === 'climate';
-  $('varLabel').hidden = pair || climate;
-  $('tempLabel').hidden = !climate;
+  const pair = tab==='pq', climate = tab==='climate', index = tab==='indices';
+  const variable = val('variable');
+  const choices = Object.entries(variables).filter(([k])=>!index || !['q','w'].includes(k));
+  options('variable',choices,choices.some(([k])=>k===variable)?variable:'p');
+  $('varLabel').hidden = pair || climate || tab==='idf';
+  $('tempLabel').hidden = $('solidLabel').hidden = !climate;
   $('viewLabel').hidden = !pair;
-  $('annual').hidden = tab !== 'extremes';
+  $('autoLabel').hidden = !climate && !pair;
+  $('autoText').textContent = climate?'Buscar la temperatura más cercana':'Buscar la precipitación más cercana al caudal';
+  $('annual').hidden = tab!=='extremes';
+  $('indices').hidden = !index;
+  $('idf').hidden = tab!=='idf';
   $('other').replaceChildren();
-  const key = pair || climate ? 'p' : val('variable');
-  stationPicker('station',pair ? 'Estación de precipitación' : 'Estación DGA',
-                climate ? climateStations : catalog[key], climate ? '04710001' : pair ? defaults.p : lastStation[key],key);
-  if (pair) stationPicker('other','Estación de caudal',catalog.q,defaults.q,'q');
-  $('coverage').value = key === 'w' ? 0 : 90;
-  $('run').textContent = {series:'Actualizar gráfico', climate:'Construir climograma',
-                           pq:'Comparar estaciones', extremes:'Analizar extremos'}[tab];
+  const key = pair || climate || tab==='idf' ? 'p' : val('variable');
+  $('rain').hidden = tab!=='series' || key!=='p';
+  const list = climate && !enabled('auto') ? climateStations : catalog[key];
+  const initial = list.some(s=>s.id===lastStation[key]) ? lastStation[key] : '04710001';
+  stationPicker('station',pair || climate || tab==='idf' ? 'Estación de precipitación' : 'Estación DGA',list,initial,key);
+  if (pair) stationPicker('other','Estación de caudal',catalog.q,lastStation.q,'q');
+  $('coverage').value = key==='w' ? 0 : 90;
+  $('run').textContent = {series:'Actualizar gráfico', climate:'Construir climograma', idf:'Calcular curvas IDF',
+                           indices:'Calcular índice', pq:'Comparar estaciones', extremes:'Analizar extremos'}[tab];
   stationChanged();
 }
 
 function stationChanged() {
   clear();
   const code = val('stationCode');
-  if (tab === 'climate') {
+  $('match').textContent = '';
+  if (tab==='climate') {
     const choices = [];
-    const has = key => catalog[key].some(s => s.id === code);
-    if (has('t')) choices.push(['t','Media observada']);
-    if (has('tn') && has('tx')) {
-      choices.push(['tn,tx','Mínima, máxima y media estimada']);
-      if (has('t')) choices.push(['t,tn,tx','Media observada, mínima y máxima']);
+    tempSites.clear();
+    const p = lookup('p',code);
+    for (const [keys,name] of [['t','Media observada'],['tn,tx','Mínima, máxima y media estimada'],
+                              ['t,tn,tx','Media observada, mínima y máxima']]) {
+      const s = enabled('auto') ? closest(p,keys.split(',')) :
+        keys.split(',').every(k=>lookup(k,code)) ? lookup(keys.split(',')[0],code) : null;
+      if (s) {
+        tempSites.set(keys,s);
+        choices.push([keys,name+(enabled('auto')?' · '+fmt(distance(p,s))+' km':'')]);
+      }
     }
-    options('temperature',choices,val('temperature'));
+    choices.sort((a,b)=>distance(p,tempSites.get(a[0]))-distance(p,tempSites.get(b[0])));
+    options('temperature',choices,enabled('auto')?choices[0]?.[0]:val('temperature'));
   }
+  if (tab==='pq') {
+    const auto = enabled('auto');
+    for (const el of $('station').querySelectorAll('select,input,button')) el.disabled = auto;
+    if (auto) {
+      const q = lookup('q',val('otherCode'));
+      const p = closest(q,['p']);
+      $('stationCode').value = p?.id || '';
+      if (p) $('match').textContent = 'P · '+p.name+' · '+p.id+' · '+fmt(distance(p,q))+' km de Q';
+    }
+  }
+  if (tab==='indices') {
+    const key = val('variable');
+    const available = k=>lookup(k,code) || (k==='t' && lookup('tn',code) && lookup('tx',code));
+    const choices = Object.values(indices).filter(def=>def.keys.every(available) &&
+      (def.keys.includes(key) || (key.startsWith('t') && !lookup('t',code) && def.keys.includes('t'))));
+    options('index',choices.map(d=>[d.id,d.id+' · '+d.title]),val('index'));
+    if (choices.length) return indexChanged();
+  }
+  datesChanged();
+}
+
+function indexChanged() {
+  const def = indices[val('index')];
+  if (!def) return;
+  $('base').hidden = !def.base;
+  $('paramLabel').hidden = !def.param;
+  if (def.param) {
+    const [title,value,min='',max=''] = def.param;
+    $('paramName').textContent = title;
+    Object.assign($('param'),{min,max,value,step:max?1:'any'});
+  }
+  $('definition').textContent = def.title+' · '+def.unit+' · '+
+    ({year:'anual',month:'mensual',summer:'noviembre a marzo',south:'julio a junio'})[def.period];
   datesChanged();
 }
 
 function datesChanged() {
   clear();
-  $('monthLabel').hidden = !(tab === 'climate' || (tab === 'pq' && val('view') === 'monthly'));
-  const keys = tab === 'climate' ? ['p',...val('temperature').split(',')] :
-               tab === 'pq' ? ['p','q'] : [val('variable')];
-  selected = keys.map(key => {
-    const container = tab === 'pq' && key === 'q' ? 'other' : 'station';
-    const s = catalog[key]?.find(s => s.id === val(container+'Code'));
+  $('monthLabel').hidden = !(tab==='climate' || (tab==='pq' && val('view')==='monthly'));
+  const temperature = val('temperature'), tempId = tempSites.get(temperature)?.id;
+  const code = val('stationCode');
+  const keys = tab==='climate' ? ['p',...temperature.split(',')] :
+               tab==='pq' ? ['p','q'] : tab==='idf' ? ['p'] : tab==='indices' ?
+               (indices[val('index')]?.keys || ['']).flatMap(k=>k==='t' && !lookup('t',code)?['tn','tx']:[k]) : [val('variable')];
+  selected = keys.map(key=>{
+    const container = tab==='pq' && key==='q' ? 'other' : 'station';
+    const s = lookup(key,tab==='climate' && key!=='p'?tempId:val(container+'Code'));
     if (!s) return null;
-    $(container+'Info').textContent = [s.id, s.town, s.elevation == null ? '' : s.elevation + ' m s. n. m.'].filter(Boolean).join(' · ');
+    if (tab==='climate' && key!=='p') {
+      const p = lookup('p',code);
+      $('match').textContent = 'T · '+s.name+' · '+s.id+' · '+fmt(distance(p,s))+' km de P';
+    } else $(container+'Info').textContent = [s.id,s.town,s.elevation==null?'':s.elevation+' m s. n. m.'].filter(Boolean).join(' · ');
     return {...s,key};
   });
+  for (const el of $('fields').querySelectorAll('input[type=number]')) el.disabled = !!el.closest('[hidden]');
   $('run').disabled = true;
   $('period').replaceChildren();
   if (selected.includes(null)) return status('Busca otra estación por nombre, comuna o código.',true);
@@ -208,6 +302,12 @@ function summary(rows,unit) {
   const median = (values[Math.floor(n/2)] + values[Math.floor((n-1)/2)]) / 2;
   const stats = [['Observaciones',fmt(n)],['Sin datos',fmt(rows.length-n)],['Cobertura',fmt(100*n/rows.length,1)+' %'],
                  ['Media',fmt(mean)],['Mínimo',fmt(values[0])],['Mediana',fmt(median)],['Máximo',fmt(values.at(-1))],['Desv. estándar',fmt(sd)]];
+  if (val('variable')==='p') {
+    const dry = Number(val('dry')), wet = Number(val('wet'));
+    const a = values.filter(x=>x<dry).length, b = values.filter(x=>x>=wet).length;
+    stats.push(['Secos (< '+fmt(dry,4)+' mm)',fmt(a)],['Húmedos (≥ '+fmt(wet,4)+' mm)',fmt(b)],
+               ['Intermedios',fmt(n-a-b)],['Frecuencia húmeda',fmt(100*b/n,1)+' %']);
+  }
   $('summary').innerHTML = '<h2>Resumen del período · '+ unit +'</h2><div class="metrics">' +
     stats.map(([title,v]) => '<div>'+title+'<strong>'+v+'</strong></div>').join('') + '</div>';
   $('summary').hidden = false;
@@ -308,8 +408,8 @@ async function hydro(columns,start) {
   status('Preparando el gráfico en R · La primera carga incluye hydroTSM…');
   const canvas = document.createElement('canvas');
   canvas.className = 'figure';
-  const counts = await runR('course.plot(mode, first, values, ids, month)',
-    {mode, first:iso(start), values:columns.flatMap(c=>c.values), ids, month:Number(val('month'))}, canvas);
+  const counts = await runR('course.plot(mode, first, values, ids, month, solid)',
+    {mode, first:iso(start), values:columns.flatMap(c=>c.values), ids, month:Number(val('month')), solid:Number(val('solid'))}, canvas);
   $('chart').className = 'plot';
   $('chart').append(canvas);
   $('zoom').hidden = true;
@@ -320,36 +420,47 @@ async function hydro(columns,start) {
     link.download = [mode,...selected.map(s=>s.id)].join('-')+'.png';
     link.click();
   };
-  const description = climate ? 'Media de totales de precipitación y de temperaturas mensuales. ' +
+  const description = climate ? 'Precipitación mensual media y temperatura diaria media. Azul oscuro: precipitación con Tmedia ≤ '+fmt(Number(val('solid')))+' °C. ' +
     (val('temperature')==='tn,tx'?'Tmedia = (Tmín + Tmáx) / 2.':'') :
     'Medianas de la lluvia acumulada y del caudal medio por mes. Las barras de error y la banda muestran los cuartiles.';
+  const months = 'Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic'.split(' ');
+  const order = months.map((m,i)=>(i+Number(val('month'))-1)%12);
   $('summary').innerHTML = mode === 'original' ?
     '<h2>'+fmt(counts[0])+' días con mediciones simultáneas</h2><p class="hint">Precipitación en mm y caudal en m³/s. Se conservan las lagunas de cada serie.</p>' :
     '<h2>Meses completos en común</h2><p class="hint">'+description+'</p>' +
-    table('Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic'.split(' '),[counts]);
+    table(order.map(i=>months[i]),[order.map(i=>counts[i])]);
   $('summary').hidden = false;
 }
 
 async function run() {
   clear();
   const start = Date.parse(val('from')), end = Date.parse(val('to'));
+  if (tab==='series' && val('variable')==='p' && Number(val('dry'))>Number(val('wet')))
+    return status('El umbral seco no puede superar al húmedo.',true);
   if (!(start <= end)) return status('Revisa el orden de las fechas.',true);
   $('fields').disabled = true;
   tabs.forEach(b=>b.disabled=true);
   status('Leyendo observaciones…');
   try {
-    const columns = await Promise.all(selected.map(s=>load(s,start,end)));
+    const origin = tab==='indices'?range[0]:start;
+    const columns = await Promise.all(selected.map(s=>load(s,origin,tab==='indices'?range[1]:end)));
     const s = selected[0], unit = s.unit === 'm3/s'?'m³/s':s.unit;
     const paired = tab === 'pq' || tab === 'climate';
     $('kicker').textContent = paired ? (tab==='pq'?'hydroTSM · plot_pq':'hydroTSM · climograph') :
       variables[s.key]+' · '+unit+(tab==='extremes'?' · '+label('tail'):'');
-    $('heading').textContent = tab==='pq' ? 'P · '+s.name+' / Q · '+selected[1].name : s.name;
+    $('heading').textContent = tab==='pq' ? 'P · '+s.name+' / Q · '+selected[1].name :
+      tab==='climate' && selected[1].id!==s.id ? 'P · '+s.name+' / T · '+selected[1].name : s.name;
     $('meta').textContent = [...new Set(selected.map(st=>st.id))].join(' / ')+' · '+display(start)+' – '+display(end);
     const flagged = columns.reduce((sum,col)=>sum+col.flagged,0);
     $('note').textContent = flagged ? fmt(flagged)+' lecturas excluidas por el filtro de plausibilidad.' : '';
     $('download').textContent = '↓ CSV';
     $('chartPanel').hidden = false;
-    if (paired) {
+    if (tab==='idf' || tab==='indices') {
+      $('download').hidden = true;
+      if (tab==='idf') await drawIDF(columns[0].values,s,start);
+      else await drawIndex(columns,s,origin,start,end);
+      $('download').hidden = false;
+    } else if (paired) {
       $('download').hidden = true;
       await hydro(columns,start);
       $('download').hidden = false;
@@ -360,8 +471,10 @@ async function run() {
       else {
         draw(rows,variables[s.key],unit,false,s.key==='w');
         summary(rows,unit);
-        $('download').onclick = () => download(['fecha,'+s.key+' ('+unit+')',
-          ...rows.map(([date,x])=>iso(date)+','+(x??''))].join('\n'),s.id+'-'+s.key);
+        const rain = s.key==='p', dry = Number(val('dry')), wet = Number(val('wet'));
+        const category = x=>x==null?'':x<dry?'seco':x>=wet?'húmedo':'intermedio';
+        $('download').onclick = () => download(['fecha,'+s.key+' ('+unit+')'+(rain?',clase':''),
+          ...rows.map(([date,x])=>iso(date)+','+(x??'')+(rain?','+category(x):''))].join('\n'),s.id+'-'+s.key);
       }
     }
     status('');
@@ -387,16 +500,91 @@ async function init() {
     if (event.target.type==='date') [...$('period').children].forEach(b=>b.setAttribute('aria-pressed',false));
     if (event.target.type!=='search') clear();
   };
+  options('month','Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ').map((name,i)=>[String(i+1),name]),'1');
+  $('index').onchange = indexChanged;
+  $('auto').onchange = ()=>{
+    if (val('stationCode')) lastStation.p = val('stationCode');
+    if (tab==='pq' && val('otherCode')) lastStation.q = val('otherCode');
+    configure();
+  };
   $('variable').onchange = configure;
   $('temperature').onchange = $('view').onchange = datesChanged;
   tabs.forEach(button=>button.onclick=()=>{
     if (['series','extremes'].includes(tab) && val('stationCode')) lastStation[val('variable')] = val('stationCode');
+    if (tab==='pq' && val('otherCode')) lastStation.q = val('otherCode');
+    if (['climate','pq','idf'].includes(tab) && val('stationCode')) lastStation.p = val('stationCode');
+    if (tab==='indices' && val('stationCode')) lastStation[val('variable')] = val('stationCode');
     tab = button.dataset.tab;
+    $('auto').checked = tab==='climate' && !climateStations.some(s=>s.id===lastStation.p);
     tabs.forEach(b=>b.setAttribute('aria-pressed',b===button));
     configure();
-    run();
+    if (!$('run').disabled && $('controls').checkValidity()) run();
   });
   configure();
   await run();
 }
 init().catch(error=>status(error.message,true));
+
+async function drawIDF(p,s,start) {
+  if (p.length<3650) throw new Error('Selecciona al menos diez años para ajustar la GEV.');
+  status('Calculando máximos móviles y ajustando tres distribuciones GEV en R…');
+  const periods = [1,2,5,10,25,50,100,500];
+  const ari = val('return')==='ari', unit = label('rate');
+  const values = await runR('idf(p, first, coverage, ari)',{p,first:iso(start),coverage:Number(val('idfCover')),ari});
+  const counts = [0,9,18].map(i=>values[i]);
+  const rows = [1,2,3].map((d,i)=>[d,...values.slice(9*i+1,9*i+9).map(x=>Number.isFinite(x)?x/Number(val('rate')):null)]);
+  const columns = periods.map((t,i)=>i+1).filter(i=>rows.some(row=>row[i]!=null));
+  if (!columns.length) throw new Error('Sin intensidades físicas. Revisa los datos de la estación.');
+  $('kicker').textContent = 'Intensidad · duración · frecuencia / GEV';
+  $('heading').textContent = 'Curvas IDF · '+s.name;
+  $('zoom').hidden = false;
+  $('chart').className = '';
+  graph = new Dygraph($('chart'),rows.map(row=>[row[0],...columns.map(i=>row[i])]),{
+    labels:['Días',...columns.map(i=>'T = '+periods[i-1])],labelsDiv:$('legend'),legend:'always',
+    colors:['#007e83','#064f77','#4d81c2','#6442a6','#984c87','#c64242','#d17d11','#62462d'],
+    drawPoints:true,pointSize:4,strokeWidth:2,xlabel:'Duración (días)',ylabel:unit,
+    dateWindow:[0.96,3.04],axes:{x:{ticker:()=>[1,2,3].map(v=>({v,label:String(v)}))},
+      y:{valueFormatter:v=>fmt(v,3)}}});
+  $('reset').onclick = ()=>graph.resetZoom();
+  const detail = periods.map((t,i)=>[t,...rows.map(r=>fmt(r[i+1],3))]);
+  const crossing = periods.some((t,i)=>rows.slice(1).some((r,j)=>r[i+1]!=null && rows[j][i+1]!=null && r[i+1]>rows[j][i+1]));
+  $('summary').innerHTML = '<h2>Intensidad media · '+unit+'</h2>'+
+    '<p class="hint">GEV · L-momentos · '+label('return')+'. Años usados para 1, 2 y 3 días: '+counts.join(' / ')+'.</p>'+
+    table(['T (años)','1 día','2 días','3 días'],detail)+
+    '<p class="hint">'+(ari?'F = exp(−1/T). Para T = 1 la probabilidad anual de excedencia es 63,2 %.':
+    'F = 1 − 1/T. Para T = 1 no existe cuantil interior.')+
+    ' Los guiones indican cuantiles no disponibles o negativos. T mayores que los años usados son extrapolaciones, especialmente 500 años.'+
+    (crossing?' Los ajustes independientes producen intensidades no monótonas. Revisa los máximos antes de interpretar.':'')+'</p>';
+  $('summary').hidden = false;
+  $('download').onclick = ()=>download(['T_anios,1d_'+unit+',2d_'+unit+',3d_'+unit,
+    ...periods.map((t,i)=>[t,...rows.map(r=>r[i+1])].join(','))].join('\n'),s.id+'-IDF-'+val('return'));
+}
+
+async function drawIndex(columns,s,origin,start,end) {
+  const def = indices[val('index')], first = Number(val('baseFrom')), last = Number(val('baseTo'));
+  const data = Object.fromEntries(selected.map((st,i)=>[st.key,columns[i].values]));
+  const estimated = def.keys.includes('t') && !data.t;
+  if (estimated) data.t = data.tn.map((x,i)=>(x+data.tx[i])/2);
+  const {id,unit,period} = def;
+  status('Calculando '+id+'…');
+  const output = await compute(def,data,origin,start,end,s.lat,first,last,Number(val('param')));
+  const stamp = date=>iso(date).slice(0,period==='month'?7:4);
+  const valid = output.filter(r=>r[1]!=null);
+  $('kicker').textContent = 'Climdex · '+id+' / '+unit;
+  $('heading').textContent = def.title+' · '+s.name;
+  $('note').textContent = (estimated?'Tmedia = (Tmín + Tmáx) / 2. ':'')+
+    (def.base?'Referencia '+first+'–'+last+'. ':'')+(def.param?def.param[0]+' = '+val('param')+'. ':'')+
+    (id.startsWith('SP')?'Acumulaciones de meses completos. Ajuste por mes con ≥10 valores de referencia. '+
+      (id.startsWith('SPEI')?'ETP de Thornthwaite con índice térmico de referencia. Distribución logística generalizada.':'Gamma mixta con masa en cero.'):
+    id.endsWith('p') && id.startsWith('T')?'Ventana de 5 días y bootstrap de Zhang dentro de la base.':
+    id.includes('_')?'Rachas ≥ 3 días. TX90 y TN90 usan excedencias de P90 en ventanas de 15 días. EHF y ECF usan 3 y 30 días previos.':
+    'Las rachas se delimitan por período. Las lagunas interrumpen la continuidad.');
+  draw(output.map(([date,x])=>[date,x]),id,unit,period!=='month',false);
+  const detail = output.map(([date,x,missing])=>[stamp(date),fmt(x,4),missing]);
+  $('summary').innerHTML = '<h2>'+valid.length+' de '+output.length+' períodos con resultado</h2>'+
+    '<p class="hint">Se omiten los períodos parciales. El año indica el inicio del período. El guion indica datos insuficientes o índice indefinido.</p>'+
+    table(['Período',id+' ('+unit+')','Días no válidos'],detail);
+  $('summary').hidden = false;
+  $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos',
+    ...output.map(([date,x,n])=>[stamp(date),x,n].join(','))].join('\n'),s.id+'-'+id);
+}

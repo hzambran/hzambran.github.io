@@ -126,3 +126,53 @@ frequency <- function(data, low, family, method, test, criterion, B = 199L) {
   fitted <- if (reflect) -quant(1 - probs) else quant(probs)
   c(obs, p, valid, scores, par, levels, fitted)
 } # frequency
+
+# Annual maxima of complete rolling accumulations, grouped by ending date.
+idf <- function(p, first, coverage, ari) {
+  dates <- as.Date(first) + seq_along(p) - 1L
+  year <- as.integer(format(dates, "%Y"))
+  starts <- as.Date(paste0(c(unique(year), max(year) + 1), "-01-01"))
+  days <- as.numeric(diff(starts))
+  periods <- c(1, 2, 5, 10, 25, 50, 100, 500)
+  prob <- if (ari) exp(-1 / periods) else 1 - 1 / periods
+  result <- numeric()
+  for (d in 1:3) {
+    totals <- stats::filter(p, rep(1, d), sides = 1)
+    counts <- as.numeric(rowsum(+is.finite(as.numeric(totals)), year))
+    maxima <- suppressWarnings(tapply(as.numeric(totals), year, max, na.rm = TRUE))
+    x <- maxima[counts > 0 & counts * 100 >= coverage * days]
+    if (length(x) < 10 || length(unique(x)) < 2)
+      stop("Se requieren 10 años válidos con máximos distintos para la duración de ", d, " día(s).")
+    par <- fit.model(as.numeric(x), "gev", "pwm")
+    # The annual-exceedance convention has no interior quantile at T = 1.
+    levels <- rep(NA_real_, length(prob))
+    levels[prob > 0] <- lmom::quagev(prob[prob > 0], par) / d
+    levels[!is.finite(levels) | levels < 0] <- NA_real_
+    result <- c(result, length(x), levels)
+  }
+  result
+} # idf
+
+# Standardise complete monthly accumulations separately for each calendar month.
+drought <- function(values, months, years, first, last, balance) {
+  z <- rep(NA_real_, length(values))
+  for (m in 1:12) {
+    idx <- which(months == m & is.finite(values))
+    x <- values[idx[years[idx] >= first & years[idx] <= last]]
+    if (length(x) < 10 || length(unique(x)) < 3) next
+    if (balance) {
+      par <- lmom::pelglo(lmom::samlmu(x, nmom = 3))
+      prob <- lmom::cdfglo(values[idx], par)
+    } else {
+      # Mixed gamma distribution with an empirical mass at zero.
+      wet <- x[x > 0]
+      if (length(unique(wet)) < 2) next
+      par <- lmom::pelgam(lmom::samlmu(wet, nmom = 2))
+      zero <- mean(x == 0)
+      prob <- zero + (1 - zero) * lmom::cdfgam(values[idx], par)
+    }
+    z[idx] <- qnorm(prob)
+  }
+  z[!is.finite(z)] <- NA_real_
+  z
+} # drought

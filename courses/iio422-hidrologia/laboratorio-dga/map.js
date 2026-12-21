@@ -10,6 +10,7 @@ const number = n => n.toLocaleString('es-CL', {maximumFractionDigits:1});
 const date = d => d.split('-').reverse().join('/');
 const day = 86400000;
 let map, clusters, highlight, context, stations, active, series, basins, riverIndex;
+let index, matches;
 const visibleRivers = new Map();
 
 // Same zlib framing as the time series. No external GIS server is required.
@@ -33,7 +34,16 @@ async function showBasins() {
       const data = await readLayer('bna');
       basins = L.geoJSON(topojson.feature(data,data.objects.Cuencas_BNA), {
         style:{color:'#366d65',weight:1.4,fillColor:'#7bbfa2',fillOpacity:0.16},
-        onEachFeature:tooltip
+        onEachFeature(feature,layer) {
+          tooltip(feature,layer);
+          const {COD_CUEN:code,NOM_CUEN:name} = feature.properties;
+          if (![...$('basin').options].some(o=>o.value===code))
+            $('basin').add(new Option(code+' · '+name,code));
+          layer.on('click',()=>{
+            $('basin').value = $('basin').value===code ? '' : code;
+            selectBasin();
+          });
+        }
       });
     }
     if ($('showBasins').checked) basins.addTo(map).bringToBack();
@@ -120,13 +130,64 @@ function initialize() {
   showBasins();
 }
 
+function selectBasin() {
+  const code = $('basin').value;
+  if (code && !$('showBasins').checked) {
+    $('showBasins').checked = true;
+    showBasins();
+  }
+  const bounds = L.latLngBounds();
+  basins?.eachLayer(layer=>{
+    if (layer.feature.properties.COD_CUEN===code) {
+      layer.setStyle({color:'#b64312',weight:3.5,fillColor:'#ffbb45',fillOpacity:0.29});
+      bounds.extend(layer.getBounds());
+    } else basins.resetStyle(layer);
+  });
+  if (bounds.isValid()) map.fitBounds(bounds,{padding:[18,18],maxZoom:11,animate:false});
+  renderStations();
+}
+
+// Intersect inclusive runs with the requested interval. Count gaps and days
+// outside the observed record in the denominator.
+function coverage(s) {
+  const origin = Date.parse(s.start);
+  const first = (($('mapFrom').value ? $('mapFrom').valueAsNumber : origin)-origin)/day;
+  const last = (($('mapTo').value ? $('mapTo').valueAsNumber : Date.parse(s.end))-origin)/day;
+  const runs = index[s.key][s.id];
+  let n = 0;
+  for (let i=0;i<runs.length && runs[i]<=last;i+=2)
+    n += Math.max(0,Math.min(last,runs[i+1])-Math.max(first,runs[i])+1);
+  return {n,days:last-first+1};
+}
+
 function renderStations() {
-  const {catalog,tab,list,key,variables} = context;
+  const {tab,list,key,variables} = context;
   const filter = $('mapVariable').value;
-  const rows = filter === 'all' ? [...stations.values()].map(group=>group[0]) :
-    filter === key ? list : catalog[filter];
+  const basin = $('basin').value, minimum = $('minimum').valueAsNumber;
+  const valid = ['mapFrom','mapTo','minimum'].every(id=>$(id).validity.valid) &&
+    !($('mapFrom').valueAsNumber > $('mapTo').valueAsNumber);
+  const allowed = filter===key ? new Set(list.map(s=>s.id)) : null;
+  matches = new Map();
+  if (valid) for (const [id,group] of stations) {
+    if ((basin && !index.basins[id].includes(basin)) || (allowed && !allowed.has(id))) continue;
+    const eligible = group.filter(s=>{
+      const {n,days} = coverage(s);
+      return n>0 && 100*n>=minimum*days;
+    });
+    if (eligible.some(s=>filter==='all'||s.key===filter)) matches.set(id,eligible);
+  }
+  const rows = [...matches.values()].map(group=>group[0]);
   $('mapCount').textContent = number(rows.length) + ' estaciones';
+  $('filterCount').textContent = !valid ? 'Revisa las fechas y el porcentaje (0–100).' :
+    rows.length ? $('mapCount').textContent + ' · Cobertura sobre todos los días del período' : 'Sin estaciones. Amplía los filtros.';
   clusters.clearLayers();
+  $('locate').disabled = !rows.length;
+  document.querySelector('.mapSide').hidden = !rows.length;
+  if (!rows.length) {
+    active = series = null;
+    highlight?.remove();
+    return;
+  }
   const icon = L.divIcon({className:'dgaPoint',iconSize:[17,17]});
   clusters.addLayers(rows.map(s=>{
     const title = s.id + ' · ' + s.name;
@@ -143,7 +204,7 @@ function renderStations() {
   const target = rows.find(s=>s.id===active?.id) ||
     rows.reduce((nearest,s)=>distance(s)<distance(nearest) ? s : nearest);
   inspect(target);
-  if (!map.getBounds().contains([target.lat,target.lon])) map.panTo([target.lat,target.lon]);
+  if (!basin && !map.getBounds().contains([target.lat,target.lon])) map.panTo([target.lat,target.lon]);
   $('mapTitle').textContent = tab === 'climate' ? 'Estaciones para climograma' :
     tab === 'pq' ? 'Estación de ' + variables[key].toLowerCase() : 'Estaciones DGA';
 }
@@ -158,7 +219,7 @@ function inspect(s) {
   $('mapTown').textContent = [s.town,s.region].filter(Boolean).join(' · ');
   $('mapCoords').textContent = Math.abs(s.lat).toFixed(5)+'° S · '+Math.abs(s.lon).toFixed(5)+'° O' +
     (s.elevation == null ? '' : ' · '+number(s.elevation)+' m s. n. m.');
-  const options = stations.get(s.id).map(item=>new Option(context.variables[item.key],item.key));
+  const options = matches.get(s.id).filter(item=>['series','extremes','climate','pq'].includes(context.tab) || item.key===context.key).map(item=>new Option(context.variables[item.key],item.key));
   $('mapSeries').replaceChildren(...options);
   const preferred = $('mapVariable').value === 'all' ? context.key : $('mapVariable').value;
   if (options.some(o=>o.value===preferred)) $('mapSeries').value = preferred;
@@ -169,17 +230,20 @@ async function showCoverage() {
   const {key,tab,variables,load} = context;
   const current = stations.get(active.id).find(s=>s.key===$('mapSeries').value);
   series = current;
-  const target = tab==='pq' || tab==='climate' ? key : current.key;
+  const target = $('mapVariable').hidden ? key : current.key;
   $('chooseStation').textContent = 'Usar estación · ' + (tab==='climate' ? 'Climograma' : variables[target]);
   $('chooseStation').onclick = () => {
     dialog.close();
-    context.choose(current.id,target);
+    context.choose(current.id,target,$('mapFrom').value,$('mapTo').value);
   };
-  $('mapHelp').textContent = tab==='climate' ? 'El climograma usa las series compatibles de esta misma estación.' :
+  $('mapHelp').textContent = target!==current.key ? 'Estás consultando otra serie. El análisis usará '+variables[target].toLowerCase()+'.' :
+    tab==='climate' ? 'Se usará la precipitación de esta estación. Revisa la selección de temperatura.' :
     tab==='pq' ? 'Esta selección cambia solo la estación de '+variables[key].toLowerCase()+'.' :
     'La serie elegida se usará en el análisis.';
   const panel = $('coverageInfo');
-  panel.textContent = date(current.start)+' – '+date(current.end);
+  const {n:valid,days} = coverage(current);
+  panel.textContent = 'Filtro · '+number(valid)+' de '+number(days)+' días · '+number(100*valid/days)+' %';
+  panel.append(document.createElement('br'),'Registro · '+date(current.start)+' – '+date(current.end));
   $('yearBars').replaceChildren();
   $('yearEnds').replaceChildren();
   $('yearDetail').textContent = 'Calculando cobertura…';
@@ -225,6 +289,7 @@ async function showCoverage() {
 export async function openMap(options) {
   context = options;
   const {catalog,key,tab,variables,code} = options;
+  index ??= await readLayer('coverage');
   if (!stations) {
     stations = new Map();
     for (const [type,rows] of Object.entries(catalog)) for (const row of rows) {
@@ -239,6 +304,14 @@ export async function openMap(options) {
   filter.value = key;
   filter.hidden = !flexible;
   filter.onchange = renderStations;
+  $('basin').onchange = selectBasin;
+  for (const id of ['mapFrom','mapTo','minimum']) $(id).onchange = renderStations;
+  $('resetMap').onclick = ()=>{
+    $('mapFrom').value = $('mapTo').value = $('basin').value = '';
+    $('minimum').value = 0;
+    filter.value = key;
+    selectBasin();
+  };
   $('mapSeries').onchange = showCoverage;
   dialog.showModal();
   dialog.scrollTop = 0;
@@ -247,6 +320,6 @@ export async function openMap(options) {
   active = stations.get(code)?.[0];
   const start = active || options.list[0];
   map.setView([start.lat,start.lon],8,{animate:false});
-  renderStations();
+  selectBasin();
   updateRivers();
 }
