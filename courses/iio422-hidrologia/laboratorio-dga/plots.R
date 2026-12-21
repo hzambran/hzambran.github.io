@@ -1,5 +1,5 @@
 # The browser provides columns aligned on the same daily calendar, with gaps as NaN.
-course.plot <- function(mode, first, values, ids, month, solid = 1) {
+course.plot <- function(mode, first, values, ids, month = 4L, solid = 1) {
   dates <- as.Date(first) + seq_len(length(values) / length(ids)) - 1
   x <- matrix(values, ncol = length(ids))
   colnames(x) <- ids

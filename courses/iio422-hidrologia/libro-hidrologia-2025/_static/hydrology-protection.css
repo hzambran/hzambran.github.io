@@ -7,15 +7,17 @@ html.hydrology-locked body > :not(#hydrology-access-gate) {
   visibility: hidden !important;
 }
 
-body,
-body * {
+html:not([data-hydrology-lab]) body,
+html:not([data-hydrology-lab]) body * {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
 
 #hydrology-access-gate {
+  overflow-y: auto;
   align-items: center;
+  align-items: safe center;
   background: linear-gradient(145deg, #eef6f8, #dcecf2);
   display: flex;
   inset: 0;
@@ -97,11 +99,11 @@ body * {
 }
 
 @media print {
-  body > * {
+  html:not([data-hydrology-lab]) body > * {
     display: none !important;
   }
 
-  body::before {
+  html:not([data-hydrology-lab]) body::before {
     content: "Printing is disabled for these course notes.";
     display: block;
     font: 18px Arial, sans-serif;

@@ -500,7 +500,10 @@ async function init() {
     if (event.target.type==='date') [...$('period').children].forEach(b=>b.setAttribute('aria-pressed',false));
     if (event.target.type!=='search') clear();
   };
-  options('month','Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ').map((name,i)=>[String(i+1),name]),'1');
+  // Each monthly plot starts in April and remembers its own manual override.
+  const startMonths = {climate:'4', pq:'4'};
+  options('month','Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ').map((name,i)=>[String(i+1),name]),startMonths.climate);
+  $('month').onchange = ()=>{ startMonths[tab] = val('month'); };
   $('index').onchange = indexChanged;
   $('auto').onchange = ()=>{
     if (val('stationCode')) lastStation.p = val('stationCode');
@@ -515,6 +518,7 @@ async function init() {
     if (['climate','pq','idf'].includes(tab) && val('stationCode')) lastStation.p = val('stationCode');
     if (tab==='indices' && val('stationCode')) lastStation[val('variable')] = val('stationCode');
     tab = button.dataset.tab;
+    if (startMonths[tab]) $('month').value = startMonths[tab];
     $('auto').checked = tab==='climate' && !climateStations.some(s=>s.id===lastStation.p);
     tabs.forEach(b=>b.setAttribute('aria-pressed',b===button));
     configure();

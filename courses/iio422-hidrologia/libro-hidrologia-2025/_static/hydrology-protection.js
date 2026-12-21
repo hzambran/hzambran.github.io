@@ -3,6 +3,7 @@
   "use strict";
 
   var sessionKey = "iio422-hydrology-notes-authorised";
+  var lab = document.documentElement.hasAttribute("data-hydrology-lab");
   var usernameHash = "fbcaa0ec408d9be942f7eec610eea5424b615c9a60d64b2aed69410a8583849e";
   var passwordHash = "8e5a7b867a3d2be74ba0273fc5b098525f23a746847d5c3b8deee9dba95bbc6c";
 
@@ -16,11 +17,12 @@
       });
   } // sha256
 
-  // Reveal the notes only after the current browser tab has been authenticated.
+  // Share the authenticated tab between the book and the laboratory.
   function unlock() {
     document.documentElement.classList.remove("hydrology-locked");
     var gate = document.getElementById("hydrology-access-gate");
     if (gate) gate.remove();
+    if (lab) document.dispatchEvent(new Event("hydrology-unlocked"));
   } // unlock
 
   // Build the login form without exposing the protected document first.
@@ -29,8 +31,9 @@
     gate.id = "hydrology-access-gate";
     gate.innerHTML = [
       '<main class="hydrology-login-card" aria-labelledby="hydrology-login-title">',
-      '<h1 id="hydrology-login-title">Apuntes de Hidrología</h1>',
-      '<p>Contenido protegido para estudiantes autorizados de IIO422.</p>',
+      '<h1 id="hydrology-login-title">' + (lab ? 'Laboratorio hidrológico' : 'Apuntes de Hidrología') + '</h1>',
+      lab ? '<p>IIO422 · Ingresa con el mismo usuario y contraseña de los apuntes de Hidrología.</p>' :
+        '<p>Contenido protegido para estudiantes autorizados de IIO422.</p>',
       '<form id="hydrology-login-form">',
       '<label for="hydrology-username">Usuario</label>',
       '<input id="hydrology-username" name="username" type="text" autocomplete="username" required>',
@@ -81,7 +84,7 @@
   } // preventCopying
 
   document.documentElement.classList.add("hydrology-locked");
-  preventCopying();
+  if (!lab) preventCopying();
   document.addEventListener("DOMContentLoaded", function () {
     if (sessionStorage.getItem(sessionKey) === "yes") unlock(); else showGate();
   });

@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-hydrology-lab>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <title>Laboratorio hidrológico · IIO422 · UFRO</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="vendor/dygraph.min.css">
@@ -10,10 +11,24 @@
 <link rel="stylesheet" href="vendor/leaflet/MarkerCluster.css">
 <link rel="stylesheet" href="lab.css">
 <link rel="stylesheet" href="map.css">
+<link rel="stylesheet" href="../libro-hidrologia-2025/_static/hydrology-protection.css?v=2">
+<script src="../libro-hidrologia-2025/_static/hydrology-protection.js?v=2"></script>
 <script src="vendor/dygraph.min.js" defer></script>
-<script type="module" src="lab.js"></script>
+<script type="module">
+  // Load the station catalogue and analysis code only after course sign-in.
+  document.addEventListener('hydrology-unlocked', async () => {
+    document.getElementById('laboratory').hidden = false;
+    try {
+      await import('./lab.js');
+    } catch {
+      document.getElementById('status').textContent = 'No se pudo cargar el laboratorio. Recarga la página.';
+    }
+  }, {once:true});
+</script>
 </head>
 <body>
+<noscript>Activa JavaScript para iniciar sesión en el laboratorio de IIO422.</noscript>
+<div id="laboratory" hidden data-pagefind-ignore>
 <header>
   <div class="wrap">
     <div class="bar">
@@ -158,5 +173,6 @@
   </div>
 </dialog>
 <footer class="wrap">IIO422 · Universidad de La Frontera <span>Dygraphs · hydroTSM · webR</span></footer>
+</div>
 </body>
 </html>
