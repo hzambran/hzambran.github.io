@@ -100,3 +100,51 @@ footer.wrap{padding:14px 0 30px}
 .toggle{display:flex;align-items:center;gap:9px;cursor:pointer}
 .toggle input{width:18px;height:18px;margin:0;accent-color:var(--teal);flex:none}
 #match:empty{display:none}
+
+/* Station fact sheet and its linked index time series. */
+#sheet,#chartPanel{scroll-margin-top:14px}
+#sheet .row,.sheetTools,.indexTools{flex-wrap:wrap}
+#sheetName{font-size:23px}
+#sheetMeta{margin-top:5px}
+.sheetTools,.indexTools{display:flex;align-items:center;gap:10px;margin-top:16px}
+.sheetTools h3{font-size:16px;margin:0 auto 0 0}
+#familyFilter{width:auto;max-width:100%;font-size:14px;height:36px;margin:0;padding:6px}
+#sheetCount{margin:6px 0 12px}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px;max-height:450px;overflow:auto;padding:3px 6px 4px 3px}
+#cards button{display:flex;flex-direction:column;gap:5px;text-align:left;min-width:0;padding:12px 14px;border-color:var(--line);border-top:3px solid var(--accent);border-radius:10px;color:var(--ink);font-variant-numeric:tabular-nums}
+#cards button:hover,#cards button[aria-pressed=true]{background:#eff9f8;border-color:var(--teal)}
+#cards button[aria-pressed=true]{box-shadow:0 0 0 1px var(--teal)}
+#cards .row{width:100%;gap:4px}
+#cards b{color:var(--accent);font-size:14px}
+#cards strong{font-size:21px;letter-spacing:-.35px;line-height:1.2}
+#cards .caption,#cards .count,#cards .unit{font-size:12px;color:var(--muted);font-weight:500}
+#cards .caption{margin-bottom:auto;font-size:13px}
+#cards svg{width:82px;height:31px;flex-shrink:0;stroke:var(--accent);stroke-width:1.5}
+#unavailable{margin-top:14px;color:var(--muted);font-size:13px}
+#unavailable p{overflow-wrap:anywhere}
+.indexTools{font-size:13px}
+#chartMode{display:flex;gap:4px}
+#chartMode button{padding:5px 10px;font-size:13px}
+#chartMode [aria-pressed=true]{border-color:var(--teal);background:var(--light)}
+#meanLine:before{content:"";display:inline-block;width:24px;border-top:2px dashed #bd6024;margin:0 6px 3px 0}
+.indexTools a{margin-left:auto}
+@media(max-width:560px){
+  #cards{max-height:375px;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding-right:3px}
+  #cards button{padding:9px;gap:4px}
+  #cards .row{flex-wrap:wrap}
+  #cards svg{width:100%;height:26px}
+  #cards strong,#sheetName{font-size:18px}
+  #cards .caption{font-size:12px}
+  #familyFilter{width:100%}
+}
+body:has(#indexTools:not([hidden])) #kicker{text-transform:none}
+@media print{
+  body:has(#sheet:not([hidden])) :is(header,nav,footer,#controls,#chartPanel,#summary,#results>details,#sheetCSV,#familyFilter,#sheetCount,#unavailable){display:none}
+  body:has(#sheet:not([hidden])) main.wrap{display:block;margin:0;width:100%}
+  #sheet{padding:0;box-shadow:none;border:none}
+  #cards{max-height:none;overflow:visible;grid-template-columns:repeat(3,1fr);gap:6px}
+  #cards button{break-inside:avoid;padding:7px;gap:3px}
+  #cards .row{flex-wrap:wrap}
+  #cards strong{font-size:16px}
+  #cards .caption,#cards .count{font-size:11px}
+}

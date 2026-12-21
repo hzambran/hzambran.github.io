@@ -270,7 +270,53 @@ export async function compute(def,columns,origin,start,end,lat,first,last,n) {
     const value = standard ? z : missing>(period==='month'?3:15) ? NaN : statistic(group,id,n,threshold);
     output.push([new Date(time),finite(value)?value:null,missing]);
   }
-  if (!output.some(r=>r[1]!==null))
+  if (!def.allowEmpty && !output.some(r=>r[1]!==null))
     throw new Error('Sin períodos completos con datos suficientes. Revisa las fechas, la cobertura y la base.');
   return output;
+}
+
+// Annual SPI/SPEI here describes the mean of twelve monthly scores at the
+// chosen scale. Never replace a missing monthly score with a zero.
+function annualScores(months) {
+  const groups = new Map();
+  for (const row of months) {
+    const year = row[0].getUTCFullYear();
+    if (!groups.has(year)) groups.set(year,[]);
+    groups.get(year).push(row);
+  }
+  const years = [];
+  for (const rows of groups.values()) {
+    if (rows.length!==12) continue;
+    const values = rows.map(r=>r[1]);
+    years.push([rows[0][0],values.every(finite)?mean(values):null,sum(rows.map(r=>r[2]))]);
+  }
+  return years;
+}
+
+// Align only the inputs for this index, preserving longer single-variable
+// records. The reference period remains independent of the display window.
+export async function indexSeries(def,records,start,end,lat,first,last,param) {
+  const {id,keys,period} = def;
+  const origin = Math.max(...keys.map(k=>records[k].origin));
+  const until = Math.min(...keys.map(k=>records[k].end));
+  if (origin>end || until<start || origin>until) throw new Error('Sin observaciones en común en estas fechas.');
+  const data = {};
+  for (const k of keys) {
+    const record = records[k];
+    data[k] = record.values.slice((origin-record.origin)/day,1+(until-record.origin)/day);
+  }
+  const calculate = spec=>compute(spec,data,origin,start,end,lat,first,last,param);
+  const native = await calculate(period==='month' ? {...def,allowEmpty:true} : def);
+  const monthly = period==='month' ? native : [];
+  let annual = native;
+  if (period==='month') {
+    // Recompute maxima, minima, means and ranges from daily observations.
+    // An average of monthly maxima is not the annual maximum.
+    if (id.startsWith('SP')) annual = annualScores(monthly);
+    else annual = await calculate({...def,period:'year',allowEmpty:true});
+  }
+  const valid = annual.filter(r=>finite(r[1]));
+  if (!valid.length && !monthly.some(r=>finite(r[1])))
+    throw new Error('Sin períodos completos con datos suficientes.');
+  return {def,annual,monthly,valid,average:mean(valid.map(r=>r[1])),param};
 }

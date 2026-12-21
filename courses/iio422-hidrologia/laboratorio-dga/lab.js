@@ -1,7 +1,9 @@
 import {fetchFile, runR} from './engine.js';
 
-import {indices,compute} from './indices.js';
+import {indices,indexSeries} from './indices.js';
 const tempSites = new Map();
+const indexParameters = new Map();
+let sheet = null;
 const $ = id => document.getElementById(id);
 const val = id => $(id).value;
 const label = id => $(id).selectedOptions[0].text;
@@ -18,7 +20,7 @@ const prompts = {
   climate:'Construye el climograma para comparar los meses más lluviosos con los más cálidos.',
   pq:'Compara las estaciones para explorar cómo responde el caudal a la lluvia.',
   idf:'Estima intensidades de lluvia para duraciones de 1 a 3 días.',
-  indices:'Selecciona un índice para explorar su evolución.',
+  indices:'Calcula la ficha para ver las medias y la evolución anual de los índices de esta estación.',
   extremes:'Analiza los extremos para comprobar cómo cambia el ajuste al variar la cobertura anual.'
 };
 const tabs = [...document.querySelectorAll('nav button')];
@@ -38,7 +40,8 @@ function clear() {
   graph = null;
   $('chart').replaceChildren();
   $('legend').textContent = '';
-  for (const id of ['chartPanel','summary','fit']) $(id).hidden = true;
+  sheet = null;
+  for (const id of ['chartPanel','summary','fit','sheet','indexTools']) $(id).hidden = true;
   status(prompts[tab]);
 }
 
@@ -135,6 +138,7 @@ function configure() {
   const variable = val('variable');
   const choices = Object.entries(variables).filter(([k])=>!index || !['q','w'].includes(k));
   options('variable',choices,choices.some(([k])=>k===variable)?variable:'p');
+  $('variableName').textContent = index?'Filtrar estaciones por variable':'Variable';
   $('varLabel').hidden = pair || climate || tab==='idf';
   $('tempLabel').hidden = $('solidLabel').hidden = !climate;
   $('viewLabel').hidden = !pair;
@@ -152,7 +156,7 @@ function configure() {
   if (pair) stationPicker('other','Estación de caudal',catalog.q,lastStation.q,'q');
   $('coverage').value = key==='w' ? 0 : 90;
   $('run').textContent = {series:'Actualizar gráfico', climate:'Construir climograma', idf:'Calcular curvas IDF',
-                           indices:'Calcular índice', pq:'Comparar estaciones', extremes:'Analizar extremos'}[tab];
+                           indices:'Calcular ficha climática', pq:'Comparar estaciones', extremes:'Analizar extremos'}[tab];
   stationChanged();
 }
 
@@ -187,12 +191,11 @@ function stationChanged() {
     }
   }
   if (tab==='indices') {
-    const key = val('variable');
     const available = k=>lookup(k,code) || (k==='t' && lookup('tn',code) && lookup('tx',code));
-    const choices = Object.values(indices).filter(def=>def.keys.every(available) &&
-      (def.keys.includes(key) || (key.startsWith('t') && !lookup('t',code) && def.keys.includes('t'))));
-    options('index',choices.map(d=>[d.id,d.id+' · '+d.title]),val('index'));
-    if (choices.length) return indexChanged();
+    const choices = Object.values(indices).filter(def=>def.keys.every(available));
+    const preferred = choices.find(d=>d.keys[0]===val('variable'));
+    options('index',choices.map(d=>[d.id,d.id+' · '+d.title]),preferred?.id);
+    indexChanged();
   }
   datesChanged();
 }
@@ -200,16 +203,16 @@ function stationChanged() {
 function indexChanged() {
   const def = indices[val('index')];
   if (!def) return;
-  $('base').hidden = !def.base;
   $('paramLabel').hidden = !def.param;
   if (def.param) {
     const [title,value,min='',max=''] = def.param;
     $('paramName').textContent = title;
-    Object.assign($('param'),{min,max,value,step:max?1:'any'});
+    Object.assign($('param'),{min,max,value:indexParameters.get(def.id)??value,step:max?1:'any'});
   }
   $('definition').textContent = def.title+' · '+def.unit+' · '+
-    ({year:'anual',month:'mensual',summer:'noviembre a marzo',south:'julio a junio'})[def.period];
-  datesChanged();
+    ({year:'anual',month:'anual y mensual',summer:'noviembre a marzo',south:'julio a junio'})[def.period];
+  $('param').disabled = !def.param;
+  if (sheet) showIndex(def.id);
 }
 
 function datesChanged() {
@@ -218,8 +221,7 @@ function datesChanged() {
   const temperature = val('temperature'), tempId = tempSites.get(temperature)?.id;
   const code = val('stationCode');
   const keys = tab==='climate' ? ['p',...temperature.split(',')] :
-               tab==='pq' ? ['p','q'] : tab==='idf' ? ['p'] : tab==='indices' ?
-               (indices[val('index')]?.keys || ['']).flatMap(k=>k==='t' && !lookup('t',code)?['tn','tx']:[k]) : [val('variable')];
+               tab==='pq' ? ['p','q'] : tab==='idf' ? ['p'] : [val('variable')];
   selected = keys.map(key=>{
     const container = tab==='pq' && key==='q' ? 'other' : 'station';
     const s = lookup(key,tab==='climate' && key!=='p'?tempId:val(container+'Code'));
@@ -235,6 +237,14 @@ function datesChanged() {
   $('period').replaceChildren();
   if (selected.includes(null)) return status('Busca otra estación por nombre, comuna o código.',true);
   range = [Math.max(...selected.map(s => Date.parse(s.start))), Math.min(...selected.map(s => Date.parse(s.end)))];
+  if (tab==='indices') {
+    // The picker filters stations. Each index uses the dates of its own inputs.
+    selected = ['p','t','tx','tn'].flatMap(key=>{
+      const s = lookup(key,code);
+      return s ? [{...s,key}] : [];
+    });
+    range = [Math.min(...selected.map(s=>Date.parse(s.start))),Math.max(...selected.map(s=>Date.parse(s.end)))];
+  }
   if (range[0] > range[1]) return status('Las series no coinciden en el tiempo. Cambia la selección.',true);
   for (const id of ['from','to']) {
     $(id).min = iso(range[0]);
@@ -253,9 +263,12 @@ function datesChanged() {
 
 function preset(years) {
   const d = new Date(range[1] + day);
+  // Climdex presets end on the last complete calendar year, when available.
+  if (tab==='indices' && years) d.setUTCMonth(0,1);
+  const end = +d>range[0] ? +d-day : range[1];
   d.setUTCFullYear(d.getUTCFullYear() - years);
   $('from').value = iso(years ? Math.max(d.getTime(),range[0]) : range[0]);
-  $('to').value = iso(range[1]);
+  $('to').value = iso(end);
   [...$('period').children].forEach((b,i) => b.setAttribute('aria-pressed',[1,5,10,0][i] === years));
 }
 
@@ -313,19 +326,44 @@ function summary(rows,unit) {
   $('summary').hidden = false;
 }
 
-function draw(rows, title, unit, annual, well) {
+function draw(rows, title, unit, annual, well, average) {
   $('chart').className = '';
   $('zoom').hidden = false;
   const points = annual || well || rows.length < 30;
+  const yearlyIndex = annual && tab==='indices';
+  const span = yearlyIndex ? 183*day : day;
+  const x = {valueFormatter:v=>annual?iso(v).slice(0,4):display(v)};
+  // Keep readable year labels on narrow screens and when zooming.
+  if (yearlyIndex) x.ticker = (min,max,pixels)=>{
+    const first = new Date(min).getUTCFullYear(), last = new Date(max).getUTCFullYear();
+    const step = Math.max(1,Math.ceil((last-first)/Math.max(1,Math.floor(pixels/62))));
+    const ticks = [];
+    for (let year=first;year<=last;year++) {
+      const v = Date.UTC(year,0,1);
+      if (v>=min && v<=max && !(year%step)) ticks.push({v,label:String(year)});
+    }
+    return ticks;
+  };
   graph = new Dygraph($('chart'),rows,{
+    underlayCallback: Number.isFinite(average) ? (ctx,area,g)=>{
+      const y = g.toDomYCoord(average);
+      ctx.save();
+      ctx.strokeStyle = '#bd6024';
+      ctx.setLineDash([6,4]);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(area.x,y);
+      ctx.lineTo(area.x+area.w,y);
+      ctx.stroke();
+      ctx.restore();
+    } : null,
     labels:['Fecha',title],labelsDiv:$('legend'),legend:'always',labelsUTC:true,
-    dateWindow:rows.length === 1 ? [+rows[0][0]-day,+rows[0][0]+day] : null,
+    dateWindow:rows.length === 1 ? [+rows[0][0]-span,+rows[0][0]+span] : null,
     colors:['#007c82'],strokeWidth:well && !annual ? 0 : 1.4,drawPoints:points,pointSize:3,
     fillGraph:!points,fillAlpha:0.16,gridLineColor:'#deeaef',gridLineWidth:1,
     showRangeSelector:rows.length>2 && !well,rangeSelectorHeight:38,rangeSelectorPlotStrokeColor:'#1a8186',
     rangeSelectorPlotFillColor:'#a8d7d7',rangeSelectorPlotFillGradientColor:'#e4f5f5',
-    ylabel:unit, axes:{x:{valueFormatter:v => annual ? iso(v).slice(0,4) : display(v)},
-                        y:{valueFormatter:v => fmt(v,4)+' '+unit,axisLabelWidth:48}}
+    ylabel:unit, axes:{x,y:{valueFormatter:v => fmt(v,4)+' '+unit,axisLabelWidth:48}}
   });
   $('reset').onclick = () => graph.resetZoom();
 }
@@ -442,8 +480,11 @@ async function run() {
   tabs.forEach(b=>b.disabled=true);
   status('Leyendo observaciones…');
   try {
-    const origin = tab==='indices'?range[0]:start;
-    const columns = await Promise.all(selected.map(s=>load(s,origin,tab==='indices'?range[1]:end)));
+    if (tab==='indices') {
+      await buildSheet(start,end);
+      return;
+    }
+    const columns = await Promise.all(selected.map(s=>load(s,start,end)));
     const s = selected[0], unit = s.unit === 'm3/s'?'m³/s':s.unit;
     const paired = tab === 'pq' || tab === 'climate';
     $('kicker').textContent = paired ? (tab==='pq'?'hydroTSM · plot_pq':'hydroTSM · climograph') :
@@ -455,10 +496,9 @@ async function run() {
     $('note').textContent = flagged ? fmt(flagged)+' lecturas excluidas por el filtro de plausibilidad.' : '';
     $('download').textContent = '↓ CSV';
     $('chartPanel').hidden = false;
-    if (tab==='idf' || tab==='indices') {
+    if (tab==='idf') {
       $('download').hidden = true;
-      if (tab==='idf') await drawIDF(columns[0].values,s,start);
-      else await drawIndex(columns,s,origin,start,end);
+      await drawIDF(columns[0].values,s,start);
       $('download').hidden = false;
     } else if (paired) {
       $('download').hidden = true;
@@ -498,13 +538,16 @@ async function init() {
   $('controls').onsubmit = event => { event.preventDefault(); run(); };
   $('controls').onchange = event => {
     if (event.target.type==='date') [...$('period').children].forEach(b=>b.setAttribute('aria-pressed',false));
-    if (event.target.type!=='search') clear();
+    if (event.target.type!=='search' && event.target.id!=='index') clear();
   };
   // Each monthly plot starts in April and remembers its own manual override.
   const startMonths = {climate:'4', pq:'4'};
   options('month','Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ').map((name,i)=>[String(i+1),name]),startMonths.climate);
   $('month').onchange = ()=>{ startMonths[tab] = val('month'); };
   $('index').onchange = indexChanged;
+  $('param').onchange = ()=>{
+    if ($('param').validity.valid) indexParameters.set(val('index'),Number(val('param')));
+  };
   $('auto').onchange = ()=>{
     if (val('stationCode')) lastStation.p = val('stationCode');
     if (tab==='pq' && val('otherCode')) lastStation.q = val('otherCode');
@@ -564,31 +607,182 @@ async function drawIDF(p,s,start) {
     ...periods.map((t,i)=>[t,...rows.map(r=>r[i+1])].join(','))].join('\n'),s.id+'-IDF-'+val('return'));
 }
 
-async function drawIndex(columns,s,origin,start,end) {
-  const def = indices[val('index')], first = Number(val('baseFrom')), last = Number(val('baseTo'));
-  const data = Object.fromEntries(selected.map((st,i)=>[st.key,columns[i].values]));
-  const estimated = def.keys.includes('t') && !data.t;
-  if (estimated) data.t = data.tn.map((x,i)=>(x+data.tx[i])/2);
-  const {id,unit,period} = def;
-  status('Calculando '+id+'…');
-  const output = await compute(def,data,origin,start,end,s.lat,first,last,Number(val('param')));
-  const stamp = date=>iso(date).slice(0,period==='month'?7:4);
-  const valid = output.filter(r=>r[1]!=null);
-  $('kicker').textContent = 'Climdex · '+id+' / '+unit;
-  $('heading').textContent = def.title+' · '+s.name;
-  $('note').textContent = (estimated?'Tmedia = (Tmín + Tmáx) / 2. ':'')+
-    (def.base?'Referencia '+first+'–'+last+'. ':'')+(def.param?def.param[0]+' = '+val('param')+'. ':'')+
-    (id.startsWith('SP')?'Acumulaciones de meses completos. Ajuste por mes con ≥10 valores de referencia. '+
+// Load each available series once, without restricting precipitation to the
+// shorter temperature record (or vice versa).
+async function buildSheet(start,end) {
+  const first = Number(val('baseFrom')), last = Number(val('baseTo'));
+  if (first>last) throw new Error('Revisa el orden de los años de referencia.');
+  const station = selected[0], records = {}, failures = {};
+  await Promise.all(selected.map(async s=>{
+    const origin = Date.parse(s.start), end = Date.parse(s.end);
+    try {
+      const {values} = await load(s,origin,end);
+      records[s.key] = {values,origin,end};
+    } catch (error) {
+      failures[s.key] = error.message;
+    }
+  }));
+  const estimated = !lookup('t',station.id) && !!(records.tn && records.tx);
+  if (estimated) {
+    const {tn,tx} = records;
+    const origin = Math.max(tn.origin,tx.origin), until = Math.min(tn.end,tx.end);
+    const values = Array.from({length:1+(until-origin)/day},(_,i)=>
+      (tn.values[i+(origin-tn.origin)/day]+tx.values[i+(origin-tx.origin)/day])/2);
+    records.t = {values,origin,end:until};
+  }
+  const entries = new Map(), missing = new Map();
+  const defs = [...$('index').options].map(o=>indices[o.value]);
+  const group = id=>id.startsWith('SP') ? 'Sequía' : id.includes('_') ? 'Olas de calor y frío' :
+    indices[id].keys.includes('p') ? 'Precipitación' : 'Temperatura';
+  // Defer the webR calculations until the other indicators are ready.
+  const ordered = [...defs].sort((a,b)=>Number(a.id.startsWith('SP'))-Number(b.id.startsWith('SP')));
+  let tick = 0;
+  for (const [i,def] of ordered.entries()) {
+    const {id,keys} = def;
+    if (performance.now()-tick>100 || id.startsWith('SP')) {
+      status('Calculando ficha · '+(i+1)+' de '+defs.length+' · '+id+(id.startsWith('SP')?' en R…':'…'));
+      await new Promise(resolve=>setTimeout(resolve,0));
+      tick = performance.now();
+    }
+    try {
+      const absent = keys.find(k=>!records[k]);
+      if (absent) throw new Error(failures[absent] || 'Falta una serie de temperatura válida.');
+      const param = indexParameters.get(id) ?? def.param?.[1];
+      const result = await indexSeries(def,records,start,end,station.lat,first,last,param);
+      entries.set(id,{...result,group:group(id)});
+      if (!result.valid.length) missing.set(id,'Solo hay datos mensuales. Elige el índice para verlos.');
+    } catch (error) {
+      missing.set(id,error.message);
+    }
+  }
+  sheet = {station,entries,missing,first,last,start,end,estimated};
+  const ready = [...entries.values()].filter(item=>item.valid.length);
+  $('sheetName').textContent = station.name+' · '+station.id;
+  $('sheetMeta').textContent = display(start)+' – '+display(end)+' · Base '+first+'–'+last+
+    (estimated?' · Tmedia estimada con Tmín y Tmáx':'');
+  $('sheet').hidden = false;
+  const groups = [...new Set(ready.map(item=>item.group))];
+  options('familyFilter',[['','Todos ('+ready.length+')'],...groups.map(g=>[g,g+' ('+ready.filter(r=>r.group===g).length+')'])],'');
+  $('familyFilter').onchange = ()=>renderCards(ready);
+  $('familyFilter').disabled = !ready.length;
+  $('sheetCSV').disabled = !ready.length;
+  $('sheetCSV').onclick = ()=>exportSheet(ready);
+  renderCards(ready);
+  const reasons = new Map();
+  for (const [id,reason] of missing) {
+    if (!reasons.has(reason)) reasons.set(reason,[]);
+    reasons.get(reason).push(id);
+  }
+  $('unavailable').hidden = !missing.size;
+  $('unavailable').open = !ready.length;
+  $('unavailable').querySelector('summary').textContent = 'Sin media anual ('+missing.size+') · Ver motivos';
+  $('unavailable').querySelector('div').replaceChildren(...[...reasons].map(([reason,ids])=>{
+    const line = document.createElement('p');
+    line.textContent = ids.join(', ')+' — '+reason;
+    return line;
+  }));
+  showIndex(val('index'));
+}
+
+// Preserve missing years as gaps, including in the small charts.
+function sparkline({annual,valid,average}) {
+  const values = valid.map(r=>r[1]);
+  const low = Math.min(...values), high = Math.max(...values);
+  const y = x=>high===low?15:27-24*(x-low)/(high-low);
+  const points = annual.map(([,x],i)=>x===null?null:
+    [annual.length===1?42:2+80*i/(annual.length-1),y(x)]);
+  const path = points.map((p,i)=>p?(points[i-1]?'L':'M')+p.join(' '):'').join(' ');
+  const isolated = points.map((p,i)=>p && !points[i-1] && !points[i+1]?
+    '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="1.5"/>':'').join('');
+  return '<svg viewBox="0 0 84 30" aria-hidden="true"><path stroke-dasharray="3 3" opacity=".45" d="M0 '+y(average)+'h84"/>'+
+    '<path d="'+path+'"/>'+isolated+'</svg>';
+}
+
+function renderCards(ready) {
+  const group = val('familyFilter');
+  const visible = ready.filter(r=>!group || r.group===group);
+  const colors = {'Precipitación':'#18609b','Sequía':'#845518','Temperatura':'#ac481f','Olas de calor y frío':'#734695'};
+  $('sheetCount').textContent = ready.length ? 'Cada año válido tiene el mismo peso. Selecciona un índice para ver su evolución.' :
+    'Sin años válidos. Amplía el período o revisa la base de referencia.';
+  $('cards').replaceChildren(...visible.map(item=>{
+    const {def,average,valid,param} = item;
+    const btn = document.createElement('button');
+    btn.dataset.index = def.id;
+    btn.style.setProperty('--accent',colors[item.group]);
+    btn.setAttribute('aria-pressed',def.id===val('index'));
+    const range = valid[0][0].getUTCFullYear()+(valid.length>1?'–'+valid.at(-1)[0].getUTCFullYear():'');
+    btn.title = 'Ver evolución anual · '+def.title+' · '+range;
+    const title = def.id==='Rnnmm'?'Días con P ≥ '+fmt(param)+' mm':
+      def.id==='TXbdTNbd'?def.title+' · ≥ '+param+' días':def.title+(def.param?' · '+fmt(param)+' °C':'');
+    btn.innerHTML = '<span class="row"><b>'+def.id+'</b><span class="count">'+valid.length+(valid.length===1?' año':' años')+' · '+range+
+      '</span></span><span class="caption"></span><span class="row"><strong>'+fmt(average,def.unit==='σ'?3:2)+
+      ' <span class="unit">'+def.unit+'</span></strong>'+sparkline(item)+'</span>';
+    btn.querySelector('.caption').textContent = title;
+    btn.onclick = ()=>{
+      $('index').value = def.id;
+      indexChanged();
+      $('chartPanel').scrollIntoView({block:'start'});
+    };
+    return btn;
+  }));
+}
+
+// Export the unrounded annual values alongside the mean for reproducibility.
+function exportSheet(ready) {
+  const years = [...new Set(ready.flatMap(r=>r.annual.map(row=>row[0].getUTCFullYear())))].sort();
+  const rows = ready.map(({def,annual,average,param,valid})=>{
+    const values = new Map(annual.map(([date,x])=>[date.getUTCFullYear(),x]));
+    return [sheet.station.id,def.id,def.unit,param,def.base?sheet.first:'',def.base?sheet.last:'',
+            valid.length,average,...years.map(y=>values.get(y))].join(',');
+  });
+  download([['codigo','indice','unidad','parametro','base_desde','base_hasta','anios_validos','media',...years].join(','),
+            ...rows].join('\n'),sheet.station.id+'-Climdex-anual');
+}
+
+function showIndex(id,monthly=false) {
+  graph?.destroy();
+  graph = null;
+  const item = sheet.entries.get(id);
+  for (const card of $('cards').children) card.setAttribute('aria-pressed',card.dataset.index===id);
+  $('chartPanel').hidden = $('summary').hidden = !item;
+  if (!item) return status(id+' · '+sheet.missing.get(id),true);
+  status('');
+  const {station,estimated,first,last} = sheet;
+  const {def,valid,average,param} = item;
+  const {unit,period} = def;
+  monthly ||= !valid.length;
+  const output = monthly ? item.monthly : item.annual;
+  const stamp = date=>iso(date).slice(0,monthly?7:4);
+  $('indexTools').hidden = $('download').hidden = false;
+  $('annualMode').disabled = !valid.length;
+  $('monthlyMode').hidden = !item.monthly.some(r=>r[1]!==null);
+  $('annualMode').setAttribute('aria-pressed',!monthly);
+  $('monthlyMode').setAttribute('aria-pressed',monthly);
+  $('annualMode').onclick = ()=>showIndex(id);
+  $('monthlyMode').onclick = ()=>showIndex(id,true);
+  $('meanLine').hidden = monthly;
+  $('meanLine').textContent = 'Media anual · '+fmt(average,4)+' '+unit;
+  $('kicker').textContent = 'Evolución '+(monthly?'mensual':'anual')+' · '+id+' / '+unit;
+  $('heading').textContent = def.title+' · '+station.name;
+  $('meta').textContent = station.id+' · '+display(sheet.start)+' – '+display(sheet.end)+
+    (period==='summer'?' · Noviembre a marzo':period==='south'?' · Julio a junio':'');
+  $('note').textContent = (estimated && def.keys.includes('t')?'Tmedia = (Tmín + Tmáx) / 2. ':'')+
+    (def.base?'Referencia '+first+'–'+last+'. ':'')+(def.param?def.param[0]+' = '+param+'. ':'')+
+    (id.startsWith('SP')?(monthly?'':'Media de 12 índices mensuales válidos por año. ')+
+      'Acumulaciones de meses completos. Ajuste por mes con ≥10 valores de referencia. '+
       (id.startsWith('SPEI')?'ETP de Thornthwaite con índice térmico de referencia. Distribución logística generalizada.':'Gamma mixta con masa en cero.'):
     id.endsWith('p') && id.startsWith('T')?'Ventana de 5 días y bootstrap de Zhang dentro de la base.':
     id.includes('_')?'Rachas ≥ 3 días. TX90 y TN90 usan excedencias de P90 en ventanas de 15 días. EHF y ECF usan 3 y 30 días previos.':
-    'Las rachas se delimitan por período. Las lagunas interrumpen la continuidad.');
-  draw(output.map(([date,x])=>[date,x]),id,unit,period!=='month',false);
+    period==='month'?'Los extremos, rangos y medias se calculan con las observaciones diarias de cada período.':
+    'Se excluyen los años con más de 15 días sin datos. Las lagunas interrumpen las rachas.');
+  const points = output.map(([date,x])=>[monthly?date:new Date(Date.UTC(date.getUTCFullYear(),0,1)),x]);
+  draw(points,id,unit,!monthly,false,monthly?undefined:average);
   const detail = output.map(([date,x,missing])=>[stamp(date),fmt(x,4),missing]);
-  $('summary').innerHTML = '<h2>'+valid.length+' de '+output.length+' períodos con resultado</h2>'+
+  const periods = monthly ? (output.length===1?' mes':' meses') : (output.length===1?' año':' años');
+  $('summary').innerHTML = '<h2>'+output.filter(r=>r[1]!==null).length+' de '+output.length+periods+' con resultado</h2>'+
     '<p class="hint">Se omiten los períodos parciales. El año indica el inicio del período. El guion indica datos insuficientes o índice indefinido.</p>'+
-    table(['Período',id+' ('+unit+')','Días no válidos'],detail);
-  $('summary').hidden = false;
+    table([monthly?'Mes':'Año',id+' ('+unit+')','Días no válidos'],detail);
+  $('download').textContent = '↓ CSV';
   $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos',
-    ...output.map(([date,x,n])=>[stamp(date),x,n].join(','))].join('\n'),s.id+'-'+id);
+    ...output.map(([date,x,n])=>[stamp(date),x,n].join(','))].join('\n'),station.id+'-'+id+(monthly?'-mensual':'-anual'));
 }

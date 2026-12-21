@@ -52,7 +52,7 @@
   <form id="controls" class="panel">
     <h2>Selección de datos</h2>
     <fieldset id="fields" disabled>
-      <label id="varLabel">Variable<select id="variable"></select></label>
+      <label id="varLabel"><span id="variableName">Variable</span><select id="variable"></select></label>
       <div id="station"></div>
       <div id="other"></div>
       <label id="autoLabel" class="toggle" hidden><input id="auto" type="checkbox"><span id="autoText"></span></label>
@@ -71,7 +71,7 @@
         <label>Intensidad<select id="rate"><option value="1">mm/día</option><option value="24">mm/h</option></select></label>
       </div>
       <div id="indices" hidden>
-        <label>Índice climático<select id="index"></select></label>
+        <label>Índice para el gráfico<select id="index"></select></label>
         <p class="hint" id="definition"></p>
         <div id="base" class="pair">
           <label>Base desde<input id="baseFrom" type="number" min="1800" max="2100" value="1961" required></label>
@@ -95,9 +95,31 @@
   </form>
   <section id="results" aria-label="Resultados">
     <div id="status" role="status">Cargando estaciones…</div>
+    <section id="sheet" class="panel" aria-labelledby="sheetName" hidden>
+      <div class="row">
+        <div><small>Climdex · Ficha de estación</small><h2 id="sheetName"></h2></div>
+        <button id="sheetCSV">↓ Ficha CSV</button>
+      </div>
+      <p class="hint" id="sheetMeta"></p>
+      <div class="sheetTools">
+        <h3>Medias de los valores anuales</h3>
+        <select id="familyFilter" aria-label="Grupo de índices"></select>
+      </div>
+      <p class="hint" id="sheetCount" aria-live="polite"></p>
+      <div id="cards" role="group" aria-label="Índices y medias anuales"></div>
+      <details id="unavailable" hidden><summary></summary><div class="hint"></div></details>
+    </section>
     <article id="chartPanel" class="panel" hidden>
       <div class="row"><div><small id="kicker"></small><h2 id="heading"></h2></div><button id="download">↓ CSV</button></div>
       <p id="meta"></p>
+      <div class="indexTools" id="indexTools" hidden>
+        <div id="chartMode">
+          <button id="annualMode" aria-pressed="true">Anual</button>
+          <button id="monthlyMode" aria-pressed="false">Mensual</button>
+        </div>
+        <strong id="meanLine"></strong>
+        <a href="#sheet">↑ Volver a la ficha</a>
+      </div>
       <div id="legend"></div>
       <div id="chart"></div>
       <div id="zoom" class="row"><span>Arrastra para ampliar · Doble clic para volver</span><button id="reset">Restablecer</button></div>
@@ -114,6 +136,7 @@
       <p>La prueba usa 199 réplicas de bootstrap paramétrico con reajuste y semilla 422. El valor p es aproximado. Se omite si falla más del 5 % de los reajustes. AIC, AICc y BIC comparan ajustes por máxima verosimilitud sobre la misma muestra. Los períodos de retorno largos implican extrapolación.</p>
       <p>Las IDF ajustan una GEV por duración con L-momentos. Se usan sumas móviles de días completos asignadas al año en que termina cada ventana. No son máximos horarios. El intervalo medio supone eventos Poisson y usa F = exp(−1/T). Con excedencia anual, F = 1 − 1/T y T = 1 corresponde al límite inferior, sin cuantil interior.</p>
       <p><a href="https://www.climdex.org/learn/indices/">Climdex</a> · Se usan series del mismo código DGA. Se admiten hasta 3 días ausentes por mes y 15 por año o temporada, sin rellenar. SPI y SPEI exigen meses completos. Las rachas se cuentan dentro de cada período. Los períodos parciales se omiten. Los percentiles usan cuantiles de tipo 8 y una base editable independiente del intervalo mostrado. Elige preferentemente 30 años representativos. La base requiere 10 años como mínimo y un 70 % de días válidos. El 29 de febrero usa los umbrales del 28. Las olas de calor siguen el criterio de excedencia de <a href="https://climpact-sci.org/assets/climpact2-user-guide.pdf">ClimPACT</a> para TX90 y TN90. Consulta las <a href="indices.js">fórmulas</a>.</p>
+      <p>La ficha asigna el mismo peso a cada año válido de cada índice. Los extremos, rangos y medias anuales se calculan con los datos diarios. SPI y SPEI muestran la media de los 12 índices mensuales de la escala indicada, solo en años con los 12 valores. Las temporadas se identifican por el año de inicio. Cada serie comienza y termina según sus propias observaciones.</p>
       <p><a href="plots.R">Gráficos en R</a> · <a href="frequency.R">Análisis de frecuencia en R</a> · <a href="vendor/credits.txt">Software y licencias</a></p>
     </details>
   </section>
