@@ -49,10 +49,12 @@ function options(id, choices, initial) {
 }
 
 // Search the original name, commune and eight-digit DGA code.
-function stationPicker(container, title, list, initial) {
+function stationPicker(container, title, list, initial, key) {
   const input = container + 'Search', select = container + 'Code';
   $(container).innerHTML = `<label>${title}<input id="${input}" type="search" placeholder="Nombre, comuna o código"></label>
-    <select id="${select}" required aria-label="${title}"></select><div class="stationInfo" id="${container}Info"></div>`;
+    <select id="${select}" required aria-label="${title}"></select><div class="stationInfo" id="${container}Info"></div>
+    <button type="button" class="openMap" aria-haspopup="dialog" aria-label="${title} · Elegir en el mapa">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg>Elegir en el mapa</button>`;
   const normalize = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
   function filter() {
     const search = normalize(val(input).trim());
@@ -63,6 +65,31 @@ function stationPicker(container, title, list, initial) {
   filter();
   $(input).oninput = () => { filter(); stationChanged(); };
   $(select).onchange = stationChanged;
+  $(container).querySelector('.openMap').onclick = async () => {
+    try {
+      const {openMap} = await import('./map.js');
+      await openMap({catalog, variables, tab, key, list, code:val(select), load, choose(id,variable) {
+        if (tab === 'series' || tab === 'extremes') {
+          lastStation[variable] = id;
+          if (variable !== key) {
+            $('variable').value = variable;
+            configure();
+          }
+        }
+        if (variable === key) {
+          $(input).value = '';
+          filter();
+          $(select).value = id;
+          stationChanged();
+        }
+        if (tab === 'series') run();
+      }});
+    } catch (error) {
+      $('stationMap').close();
+      status('No se pudo abrir el mapa. Puedes buscar por nombre o código.',true);
+      console.error(error);
+    }
+  };
 }
 
 function configure() {
@@ -74,8 +101,8 @@ function configure() {
   $('other').replaceChildren();
   const key = pair || climate ? 'p' : val('variable');
   stationPicker('station',pair ? 'Estación de precipitación' : 'Estación DGA',
-                climate ? climateStations : catalog[key], climate ? '04710001' : pair ? defaults.p : lastStation[key]);
-  if (pair) stationPicker('other','Estación de caudal',catalog.q,defaults.q);
+                climate ? climateStations : catalog[key], climate ? '04710001' : pair ? defaults.p : lastStation[key],key);
+  if (pair) stationPicker('other','Estación de caudal',catalog.q,defaults.q,'q');
   $('coverage').value = key === 'w' ? 0 : 90;
   $('run').textContent = {series:'Actualizar gráfico', climate:'Construir climograma',
                            pq:'Comparar estaciones', extremes:'Analizar extremos'}[tab];

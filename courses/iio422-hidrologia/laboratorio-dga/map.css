@@ -1,0 +1,48 @@
+.openMap{display:flex;justify-content:center;align-items:center;gap:9px;width:100%;margin-top:10px;background:var(--light);border-color:#b6d9d6}
+.openMap:hover{background:#dbefed}
+#stationMap{width:min(1190px,96vw);max-width:96vw;max-height:94dvh;border:0;border-radius:16px;padding:0;color:var(--ink);box-shadow:0 20px 80px #0a2b4e50}
+#stationMap::backdrop{background:#0924389c;backdrop-filter:blur(3px)}
+body:has(#stationMap[open]){overflow:hidden}
+.mapHeader{padding:15px 22px;background:#12384b;color:white}
+#closeMap{background:transparent;color:white;padding:5px 10px;border-color:#ffffff55}
+.mapLayout{display:grid;grid-template-columns:minmax(0,1fr) 330px}
+.atlas{background:#f3f8fa;padding:14px;min-width:0}
+.mapTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mapTools select{width:auto;max-width:100%;margin:0;height:37px;font-size:14px;font-weight:600}
+.mapTools button{padding:7px 11px}
+#map{margin:12px 0;height:clamp(350px,54dvh,615px);border-radius:10px;background:#d9edf0;border:1px solid var(--line);isolation:isolate}
+#map .leaflet-control-attribution{font-size:11px}
+#map .leaflet-tooltip{font-size:13px;max-width:270px;white-space:normal}
+#map .dgaPoint,#map .dgaCluster{background:#006a73;color:white;border:2px solid white;border-radius:50%;box-shadow:0 1px 5px #05293c66}
+#map .dgaPoint:hover,#map .dgaPoint:focus{background:#be4c12}
+#map .dgaCluster{display:grid;place-items:center;font-size:13px;font-weight:700;background:#124766;box-shadow:0 0 0 4px #12656840}
+#map .dgaHighlight{pointer-events:none;border:4px solid #dd581b;border-radius:50%;box-shadow:0 0 0 2px white}
+.layers{gap:16px}
+.layers label{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;cursor:pointer}
+.layers input{margin:0;height:16px;width:16px;accent-color:var(--teal)}
+.mapSide{padding:24px 20px;min-width:0}
+#stationCard{border-bottom:1px solid var(--line);padding-bottom:16px}
+#mapTown,#mapCoords,#yearEnds,#mapNotice,#yearDetail,.mapFoot{font-size:13px;color:var(--muted)}
+#mapTown,#mapCoords,#mapNotice:not(:empty){margin-top:8px}
+#coverageInfo{font-size:14px;line-height:1.8;margin:16px 0 10px;font-variant-numeric:tabular-nums}
+#yearBars{height:72px;display:flex;gap:1px;border-bottom:1px solid #c8d7df}
+#yearBars button{padding:0;min-width:0;border:0;border-radius:1px;flex:1;background:linear-gradient(to top,#0a817e var(--level),#e4eff1 var(--level))}
+#yearBars button:hover,#yearBars button:focus{outline:2px solid #df6227;z-index:1}
+#yearDetail{margin-top:6px;min-height:40px}
+#mapHelp{border-top:1px solid var(--line);padding-top:12px}
+.mapFoot{border-top:1px solid var(--line);padding:12px 20px}
+.mapFoot summary{margin-top:6px;color:var(--teal)}
+@media(max-width:800px){
+  .mapLayout{display:block}
+  .mapHeader{position:sticky;top:0;z-index:2;padding:10px 14px}
+  .mapHeader h2{font-size:17px}
+  .atlas{padding:10px}
+  .mapTools{gap:7px}
+  .mapTools select{width:100%}
+  .mapTools button,.layers label{font-size:12px}
+  #map{height:clamp(240px,38dvh,400px)}
+  .mapSide{padding:16px}
+  #stationCard{padding-bottom:10px}
+  #mapCoords,#mapTown{margin-top:4px}
+  .mapFoot{padding:10px 16px}
+}

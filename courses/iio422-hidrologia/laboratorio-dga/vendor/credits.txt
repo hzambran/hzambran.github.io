@@ -8,3 +8,7 @@ Other unmodified WebAssembly package archives from https://repo.r-wasm.org/bin/e
 Each archive in packages/ includes package authorship and licence information in DESCRIPTION.
 Corresponding R package sources by name and version at https://cran.r-project.org/src/contrib/
 and https://cran.r-project.org/src/contrib/Archive/
+
+Leaflet 1.9.4 · https://leafletjs.com/ · BSD-2-Clause (leaflet/LICENSE)
+Leaflet.markercluster 1.5.3 · https://github.com/Leaflet/Leaflet.markercluster · MIT (leaflet/MIT-LICENCE.txt)
+topojson-client 3.1.0 · https://github.com/topojson/topojson-client · ISC (leaflet/topojson-LICENSE.txt)

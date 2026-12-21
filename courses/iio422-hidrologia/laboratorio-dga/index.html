@@ -6,7 +6,10 @@
 <title>Laboratorio hidrológico · IIO422 · UFRO</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="vendor/dygraph.min.css">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/leaflet/MarkerCluster.css">
 <link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="map.css">
 <script src="vendor/dygraph.min.js" defer></script>
 <script type="module" src="lab.js"></script>
 </head>
@@ -75,6 +78,52 @@
     </details>
   </section>
 </main>
+<dialog id="stationMap" aria-labelledby="mapTitle">
+  <div class="row mapHeader">
+    <h2 id="mapTitle">Estaciones DGA</h2>
+    <button id="closeMap" aria-label="Cerrar mapa" autofocus>✕</button>
+  </div>
+  <div class="mapLayout">
+    <div class="atlas">
+      <div class="mapTools">
+        <select id="mapVariable" aria-label="Estaciones visibles"></select>
+        <button id="country">Chile</button>
+        <button id="island">Rapa Nui</button>
+        <button id="locate">Centrar estación</button>
+      </div>
+      <div id="map" aria-label="Mapa de estaciones DGA"></div>
+      <div class="mapTools layers">
+        <label><input type="checkbox" id="showBasins" checked> Cuencas BNA</label>
+        <label><input type="checkbox" id="showRivers"> Red hídrica</label>
+        <label><input type="checkbox" id="showBase" checked> Mapa base</label>
+      </div>
+      <p id="mapNotice" role="status"></p>
+    </div>
+    <section class="mapSide" aria-label="Ficha de estación">
+      <div id="stationCard" aria-live="polite">
+        <small id="mapCode"></small>
+        <h2 id="mapName"></h2>
+        <p id="mapTown"></p>
+        <p id="mapCoords"></p>
+      </div>
+      <label>Series en esta estación<select id="mapSeries"></select></label>
+      <div id="coverageInfo"></div>
+      <div id="yearBars" aria-label="Cobertura por año calendario"></div>
+      <div class="row" id="yearEnds"></div>
+      <p id="yearDetail" aria-live="polite"></p>
+      <p class="hint" id="mapHelp"></p>
+      <button class="primary" id="chooseStation">Usar estación</button>
+    </section>
+  </div>
+  <div class="mapFoot">
+    <span id="mapCount"></span> · Selecciona un grupo para acercarte o un punto para ver su ficha.
+    <details><summary>Fuentes y alcance</summary>
+      <p>Estaciones y coordenadas de la DGA. Ubicaciones aproximadas en grados decimales. Los nombres administrativos corresponden al registro de origen. El gráfico muestra días válidos sobre 365 o 366 días, incluso en los años parciales. Los pozos pueden tener mediciones esporádicas.</p>
+      <p><a href="https://geoportal.cl/geoportal/catalog/35416/cuencas-banco-nacional-de-aguas" target="_blank" rel="noopener">Cuencas BNA · MOP, DGA</a> (2020). Los límites se simplificaron para visualización. El área procede de la capa original.</p>
+      <p><a href="https://geoportal.cl/geoportal/catalog/36436/hidrografia-de-la-region-de-arica-a-la-region-de-los-lagos" target="_blank" rel="noopener">Red hídrica · Secretaría Ejecutiva SNIT, IDE Chile</a> (2022). De Arica y Parinacota a Los Lagos. Desde el zoom 8 se muestran los órdenes de Strahler 4 y superiores. Desde el 10 se incluyen los demás tramos.</p>
+    </details>
+  </div>
+</dialog>
 <footer class="wrap">IIO422 · Universidad de La Frontera <span>Dygraphs · hydroTSM · webR</span></footer>
 </body>
 </html>
