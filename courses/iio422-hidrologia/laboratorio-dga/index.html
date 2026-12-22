@@ -54,10 +54,24 @@
     <fieldset id="fields" disabled>
       <label id="varLabel"><span id="variableName">Variable</span><select id="variable"></select></label>
       <div id="station"></div>
+      <div id="pairOptions" hidden>
+        <label>Radio máximo de búsqueda (km)<input type="number" id="radius" min="0" step="any" value="25" required></label>
+        <label id="tempLabel" hidden>Temperatura<select id="temperature"></select></label>
+        <label class="toggle"><input id="auto" type="checkbox" checked><span id="autoText"></span></label>
+      </div>
       <div id="other"></div>
-      <label id="autoLabel" class="toggle" hidden><input id="auto" type="checkbox"><span id="autoText"></span></label>
-      <p id="match" class="hint"></p>
-      <label id="tempLabel" hidden>Temperatura<select id="temperature"></select></label>
+      <p id="match" class="hint" aria-live="polite"></p>
+      <div id="explore">
+        <label>Visualización<select id="plotType">
+          <option value="interactive">Serie interactiva</option><option value="all">Panel · Serie, Boxplot e histograma</option>
+          <option value="ts">Serie temporal</option><option value="box">Boxplot</option><option value="hist">Histograma de densidad</option>
+        </select></label>
+        <div class="pair">
+          <label>Frecuencia<select id="scale"><option value="daily">Diaria</option><option value="monthly">Mensual</option><option value="both">Ambas</option></select></label>
+          <label>Rezago k<input type="number" id="lag" min="1" step="1" value="1" required></label>
+        </div>
+        <p class="hint">k en días o meses según la frecuencia. Se suman las lluvias y se promedian las demás variables en meses completos.</p>
+      </div>
       <label id="viewLabel" hidden>Visualización<select id="view"><option value="monthly">Régimen mensual</option><option value="original">Serie diaria</option></select></label>
       <label id="monthLabel" hidden>Mes inicial<select id="month"></select></label>
       <label id="solidLabel" hidden>Precipitación sólida si Tmedia ≤ (°C)<input type="number" id="solid" step="any" value="1" required></label>
@@ -84,7 +98,7 @@
       <div id="annual" hidden>
         <label>Extremo<select id="tail"><option value="high">Máximos anuales</option><option value="low">Mínimos anuales</option></select></label>
         <label id="coverageLabel">Cobertura mínima anual (%)<input type="number" id="coverage" min="0" max="100" value="90" required></label>
-        <label>Distribución<select id="family"><option value="gev">GEV</option><option value="lp">Log-Pearson III</option><option value="ln">Log-normal</option></select></label>
+        <label>Distribución<select id="family"><option value="gev">GEV</option><option value="lp">Log-Pearson III</option><option value="ln">Log-normal · 2 parámetros</option><option value="ln3">Log-normal · 3 parámetros</option><option value="pe3">Pearson III</option></select></label>
         <label>Estimación<select id="method"><option value="pwm">PWM · L-momentos</option><option value="mom">MOM · Momentos</option><option value="mle">MLE · Máxima verosimilitud</option></select></label>
         <label>Prueba de ajuste<select id="test"><option value="ks">Kolmogorov–Smirnov</option><option value="ad">Anderson–Darling</option></select></label>
         <div class="pair"><label>Significancia<select id="alpha"><option>5%</option><option>1%</option><option>10%</option></select></label>
@@ -119,7 +133,7 @@
       <details id="unavailable" hidden><summary></summary><div class="hint"></div></details>
     </section>
     <article id="chartPanel" class="panel" hidden>
-      <div class="row"><div><small id="kicker"></small><h2 id="heading"></h2></div><button id="download">↓ CSV</button></div>
+      <div class="row"><div><small id="kicker"></small><h2 id="heading"></h2></div><div class="row"><button id="png" hidden>↓ PNG</button><button id="download">↓ CSV</button></div></div>
       <p id="meta"></p>
       <div class="indexTools" id="indexTools" hidden>
         <div id="chartMode">
@@ -140,10 +154,11 @@
     <details class="panel">
       <summary>Datos y métodos</summary>
       <p>Fuente DGA, archivos del 19 de diciembre de 2026. Cada estación tiene su propio período. Los días sin medición se mantienen vacíos. Se excluyen lluvias negativas y temperaturas fuera de −60 a 60 °C como filtro exploratorio. Verifica valores atípicos antes de sacar conclusiones.</p>
+      <p>La ficha usa los estadísticos de hydroTSM::smry, con desviación muestral, CV = s / |media|, asimetría y exceso de curtosis de tipo 3. El CV carece de interpretación física para temperaturas en °C. La ACF divide la suma de productos de desviaciones en pares válidos a distancia k por la suma de cuadrados de todas las desviaciones. Se conserva el calendario sin rellenar lagunas. H se estima por análisis de fluctuaciones sin tendencia lineal (DFA1) en bloques completos de 8, 16, 32… pasos, con al menos cuatro bloques por escala y cuatro escalas. La estacionalidad, las tendencias y los cambios de régimen pueden simular persistencia.</p>
       <p>El climograma usa la media de totales mensuales de lluvia y la media de temperaturas diarias. La fracción sólida se estima con la temperatura media diaria. La búsqueda automática usa distancia de círculo máximo y registros con fechas superpuestas. Revisa la altitud, las lagunas y la representatividad de la estación vecina. El régimen P–Q muestra medianas y cuartiles. Solo se incluyen meses completos comunes. Comprueba que la estación de lluvia represente la cuenca elegida.</p>
       <p>Los extremos corresponden a años calendario. La cobertura se calcula sobre 365 o 366 días. Con 0 % basta una observación. En pozos, los extremos reflejan únicamente las visitas efectuadas. Las fechas indican la primera ocurrencia del extremo.</p>
-      <p>El ajuste requiere 10 años válidos. Se supone independencia y estacionariedad. Los empates, el redondeo y las lagunas afectan la interpretación. Para mínimos GEV se ajusta el negativo y se vuelve a la escala original. Para las familias logarítmicas se exige positividad y se usa ln. MLE restringe k de GEV a menos de 0,5 y la asimetría absoluta de Log-Pearson III a menos de √2 para evitar singularidades.</p>
-      <p>La prueba usa 199 réplicas de bootstrap paramétrico con reajuste y semilla 422. El valor p es aproximado. Se omite si falla más del 5 % de los reajustes. AIC, AICc y BIC comparan ajustes por máxima verosimilitud sobre la misma muestra. Los períodos de retorno largos implican extrapolación.</p>
+      <p>El ajuste requiere 10 años válidos. Se supone independencia y estacionariedad. Los empates, el redondeo y las lagunas afectan la interpretación. Para mínimos GEV se ajusta el negativo y se vuelve a la escala original. Log-normal de dos parámetros y Log-Pearson III requieren valores positivos. La log-normal de tres parámetros usa ln(X − γ), con γ menor que el mínimo y un máximo local interior para MLE. MLE restringe k de GEV a menos de 0,5 y la asimetría absoluta de Pearson III y Log-Pearson III a menos de √2 para evitar singularidades.</p>
+      <p>La prueba usa 199 réplicas de bootstrap paramétrico con reajuste y semilla 422. El valor p es aproximado. EE de p indica su error estándar de Monte Carlo. Se omite si falla más del 5 % de los reajustes. AIC, AICc y BIC comparan ajustes por máxima verosimilitud sobre la misma muestra. Los períodos de retorno largos implican extrapolación.</p>
       <p>Las IDF ajustan una GEV por duración con L-momentos. Se usan sumas móviles de días completos asignadas al año en que termina cada ventana. No son máximos horarios. El intervalo medio supone eventos Poisson y usa F = exp(−1/T). Con excedencia anual, F = 1 − 1/T y T = 1 corresponde al límite inferior, sin cuantil interior.</p>
       <p><a href="https://www.climdex.org/learn/indices/">Climdex</a> · Se usan series del mismo código DGA. Se admiten hasta 3 días ausentes por mes y 15 por año o temporada, sin rellenar. SPI y SPEI exigen meses completos. Las rachas se cuentan dentro de cada período. Los períodos parciales se omiten. Los percentiles usan cuantiles de tipo 8 y una base editable independiente del intervalo mostrado. Elige preferentemente 30 años representativos. La base requiere 10 años como mínimo y un 70 % de días válidos. El 29 de febrero usa los umbrales del 28. Las olas de calor siguen el criterio de excedencia de <a href="https://climpact-sci.org/assets/climpact2-user-guide.pdf">ClimPACT</a> para TX90 y TN90. Consulta las <a href="indices.js">fórmulas</a>.</p>
       <p>La ficha asigna el mismo peso a cada año válido de cada índice. Los extremos, rangos y medias anuales se calculan con los datos diarios. SPI y SPEI muestran la media de los 12 índices mensuales de la escala indicada, solo en años con los 12 valores. Las temporadas se identifican por el año de inicio. Cada serie comienza y termina según sus propias observaciones.</p>

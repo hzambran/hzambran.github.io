@@ -27,7 +27,7 @@ async function initR() {
   return r;
 }
 
-export async function runR(code, env, canvas) {
+export async function runR(code, env, canvas, size = {}) {
   runtime ??= initR().catch(error => { runtime = null; throw error; });
   const r = await runtime;
   const shelter = await new r.Shelter();
@@ -38,7 +38,7 @@ export async function runR(code, env, canvas) {
       return (await result.toArray()).map(v => v ?? NaN);
     }
     const {images, result} = await shelter.captureR(code, {
-      env, captureGraphics:{width:920, height:560, pointsize:15, bg:'white'}
+      env, captureGraphics:{width:920, height:560, pointsize:15, bg:'white', ...size}
     });
     const image = images.at(-1);
     if (!image) throw new Error('No se generó el gráfico.');

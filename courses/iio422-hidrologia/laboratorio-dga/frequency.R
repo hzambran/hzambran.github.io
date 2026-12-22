@@ -1,7 +1,9 @@
 # GEV uses the lmom convention k = -xi. Reflect minima only for the GEV.
-# The two logarithmic families use natural logs and require positive observations.
+# Log-normal and log-Pearson III require positive observations. LN3 shifts X.
 log.density <- function(x, family, par) {
   if (family == "ln") return(dlnorm(x, par[1], par[2], log = TRUE))
+  if (family == "ln3") return(dlnorm(x - par[1], par[2], par[3], log = TRUE))
+  if (family == "norm") return(dnorm(x, par[1], par[2], log = TRUE))
   k <- par[3]
   if (family == "gev") {
     z <- (x - par[1]) / par[2]
@@ -10,11 +12,13 @@ log.density <- function(x, family, par) {
     return(-log(par[2]) + (k - 1) * y - exp(-y))
   }
   # The Jacobian keeps all log-likelihoods on the observed scale.
-  lx <- log(x)
-  if (abs(k) < 1e-5) return(dnorm(lx, par[1], par[2], log = TRUE) - lx)
+  y <- if (family == "lp") log(x) else x
+  jac <- if (family == "lp") y else 0
+  if (abs(k) < 1e-5) return(dnorm(y, par[1], par[2], log = TRUE) - jac)
   a <- 4 / k^2
-  u <- a + 2 * (lx - par[1]) / (par[2] * k)
-  dgamma(u, a, log = TRUE) - log(abs(par[2] * k / 2)) - lx
+  u <- a + 2 * (y - par[1]) / (par[2] * k)
+  if (any(u <= 0)) return(-Inf)
+  dgamma(u, a, log = TRUE) - log(abs(par[2] * k / 2)) - jac
 } # log.density
 
 # Match the first three central moments using the finite-third-moment branch.
@@ -34,10 +38,28 @@ gev.mom <- function(m, s, skew) {
   c(m + scale * expm1(lgamma(1 + k)) / k, scale, k)
 } # gev.mom
 
+# Profile the local likelihood over the log distance below the minimum.
+# The global likelihood is unbounded at the endpoint. Reject boundary optima.
+ln3.mle <- function(x, s) {
+  xmin <- min(x)
+  profile <- function(d) {
+    y <- log((x - xmin) + s * exp(d))
+    mean(y) + 0.5 * log(mean((y - mean(y))^2))
+  } # profile
+  grid <- seq(-12, 12, by = 0.5)
+  loss <- vapply(grid, profile, numeric(1))
+  i <- which(diff(sign(diff(loss))) == 2L) + 1L
+  if (!length(i)) stop("Log-normal de tres parámetros sin máximo local interior. Prueba Pearson III.")
+  i <- i[which.min(loss[i])]
+  shift <- xmin - s * exp(optimize(profile, grid[i + c(-1, 1)], tol = 1e-7)$minimum)
+  y <- log(x - shift)
+  c(shift, mean(y), sqrt(mean((y - mean(y))^2)))
+} # ln3.mle
+
 fit.model <- function(x, family, method) {
-  if (family != "gev" && any(x <= 0))
+  if (family %in% c("ln", "lp") && any(x <= 0))
     stop("El ajuste logarítmico exige valores positivos. Usa GEV sin eliminar ceros ni negativos.")
-  y <- if (family == "gev") x else log(x)
+  y <- if (family %in% c("ln", "lp")) log(x) else x
   m <- mean(y)
   s <- sqrt(mean((y - m)^2))
   if (!is.finite(s) || s == 0) stop("La serie es constante o no válida.")
@@ -45,7 +67,12 @@ fit.model <- function(x, family, method) {
     # Sample L-moments from unbiased probability-weighted moments.
     l <- lmom::samlmu(if (family == "lp") y else x, nmom = 3)
     if (family == "gev") return(unname(lmom::pelgev(l)))
-    if (family == "lp") return(unname(lmom::pelpe3(l)))
+    if (family %in% c("lp", "pe3")) return(unname(lmom::pelpe3(l)))
+    if (family == "norm") return(unname(lmom::pelnor(l)))
+    if (family == "ln3") {
+      if (l[3] <= 0) stop("La log-normal de tres parámetros exige asimetría L positiva.")
+      return(unname(lmom::pelln3(l)))
+    }
     sigma <- sqrt(2) * qnorm((1 + l[2] / l[1]) / 2)
     return(unname(c(log(l[1]) - sigma^2 / 2, sigma)))
   }
@@ -56,9 +83,18 @@ fit.model <- function(x, family, method) {
     }
     skew <- mean(((y - m) / s)^3)
     if (family == "gev") return(gev.mom(m, s, skew))
+    if (family == "norm") return(c(m, s))
+    if (family == "ln3") {
+      # Invert skew = CV^3 + 3 CV on the unshifted positive component.
+      if (skew <= 0) stop("La log-normal de tres parámetros exige asimetría positiva.")
+      cv <- 2 * sinh(asinh(skew / 2) / 3)
+      v <- log1p(cv^2)
+      return(c(m - s / cv, log(s / cv) - v / 2, sqrt(v)))
+    }
     return(c(m, s, skew))
   }
-  if (family == "ln") return(c(m, s))
+  if (family %in% c("ln", "norm")) return(c(m, s))
+  if (family == "ln3") return(ln3.mle(x, s))
 
   # Standardise location and log-scale for optimisation. Restrict to the
   # regular likelihood region to avoid singular endpoints in short samples.
@@ -67,7 +103,7 @@ fit.model <- function(x, family, method) {
   } # unpack
   objective <- function(b) {
     if ((family == "gev" && b[3] >= 0.5) ||
-        (family == "lp" && abs(b[3]) >= sqrt(2))) return(1e50)
+        (family %in% c("lp", "pe3") && abs(b[3]) >= sqrt(2))) return(1e50)
     value <- -sum(log.density(x, family, unpack(b)))
     if (is.finite(value)) value else 1e50
   } # objective
@@ -77,8 +113,10 @@ fit.model <- function(x, family, method) {
   unpack(opt$par)
 } # fit.model
 
-# Calibrate the selected statistic by re-estimating the parameters in every sample.
-frequency <- function(data, low, family, method, test, criterion, B = 199L) {
+# Calibrate both tests with the same simulations and refit each sample once.
+frequency <- function(data, low, family, method, test, criterion, B = 199L, temperature = FALSE) {
+  models <- c("gev", "lp", "ln", "ln3", "pe3", if (temperature) "norm")
+  if (!family %in% models) stop("Distribución no disponible para esta variable.")
   n <- length(data)
   if (n < 10) stop("Se necesitan al menos 10 años válidos para ajustar una distribución.")
   reflect <- low && family == "gev"
@@ -88,43 +126,55 @@ frequency <- function(data, low, family, method, test, criterion, B = 199L) {
     stop("Hay valores fuera del soporte del ajuste. Prueba otro método o distribución.")
   quant <- function(p) {
     switch(family, gev = lmom::quagev(p, par), lp = exp(lmom::quape3(p, par)),
-           ln = qlnorm(p, par[1], par[2]))
+           ln = qlnorm(p, par[1], par[2]), ln3 = lmom::qualn3(p, par),
+           pe3 = lmom::quape3(p, par), norm = qnorm(p, par[1], par[2]))
   } # quant
   statistic <- function(sample, theta) {
     f <- switch(family, gev = lmom::cdfgev(sample, theta),
-                lp = lmom::cdfpe3(log(sample), theta), ln = plnorm(sample, theta[1], theta[2]))
+                lp = lmom::cdfpe3(log(sample), theta), ln = plnorm(sample, theta[1], theta[2]),
+                ln3 = lmom::cdfln3(sample, theta), pe3 = lmom::cdfpe3(sample, theta),
+                norm = pnorm(sample, theta[1], theta[2]))
     i <- seq_len(n)
-    if (test == "ks") return(max(i / n - f, f - (i - 1) / n))
-    -n - mean((2 * i - 1) * (log(f) + log1p(-rev(f))))
+    c(ks = max(i / n - f, f - (i - 1) / n),
+      ad = -n - mean((2 * i - 1) * (log(f) + log1p(-rev(f)))))
   } # statistic
   obs <- statistic(x, par)
-  if (!is.finite(obs)) stop("Probabilidad extrema fuera de precisión. Prueba Kolmogorov–Smirnov.")
   set.seed(422)
   sims <- replicate(B, tryCatch({
     sample <- sort(quant(runif(n)))
-    statistic(sample, fit.model(sample, family, method))
-  }, error = function(e) NA_real_))
-  valid <- sum(!is.na(sims))
-  p <- if (valid >= 0.95 * B) (1 + sum(sims >= obs, na.rm = TRUE)) / (1 + valid) else NA_real_
+    theta <- fit.model(sample, family, method)
+    statistic(sample, theta)
+  }, error = function(e) rep(NA_real_, 2)))
+  # A bootstrap sample outside its refitted support has infinite AD distance.
+  # Keep it in the upper tail. Exclude only failed or undefined fits.
+  valid <- rowSums(!is.na(sims))
+  p <- (1 + rowSums(sims >= obs, na.rm = TRUE)) / (1 + valid)
+  p[valid < 0.95 * B | !is.finite(obs)] <- NA_real_
 
-  # Information criteria compare MLEs on exactly the same observations.
-  score <- function(model) {
-    sample <- if (low && model == "gev") -data else data
-    theta <- fit.model(sample, model, "mle")
+  # Evaluate the selected parameters and retain a separate MLE comparison.
+  criteria <- function(sample, model, theta) {
     k <- length(theta)
     ll <- sum(log.density(sample, model, theta))
-    -2 * ll + switch(criterion, AIC = 2 * k, AICc = 2 * k * n / (n - k - 1), BIC = k * log(n))
-  } # score
-  scores <- sapply(c("gev", "lp", "ln"), function(model) {
-    tryCatch(score(model), error = function(e) NA_real_)
-  }) # model
+    if (!is.finite(ll)) return(rep(NA_real_, 3))
+    -2 * ll + c(2 * k, 2 * k * n / (n - k - 1), k * log(n))
+  } # criteria
+  selected <- criteria(x, family, par)
+  scores <- vapply(models, function(model) {
+    sample <- if (low && model == "gev") -data else data
+    values <- if (family == model && method == "mle") selected else
+      tryCatch(criteria(sample, model, fit.model(sample, model, "mle")), error = function(e) rep(NA_real_, 3))
+    values[match(criterion, c("AIC", "AICc", "BIC"))]
+  }, numeric(1)) # model
   periods <- c(2, 5, 10, 20, 50, 100)
   levels <- quant(if (low && !reflect) 1 / periods else 1 - 1 / periods)
   if (reflect) levels <- -levels
   # Pair ordered observations with fitted quantiles at Weibull positions.
   probs <- seq_len(n) / (n + 1)
   fitted <- if (reflect) -quant(1 - probs) else quant(probs)
-  c(obs, p, valid, scores, par, levels, fitted)
+  # Keep the original primary statistic, scores and parameters in place.
+  main <- match(test, c("ks", "ad"))
+  c(obs[main], p[main], valid[main], scores[1:3], par, scores[-(1:3)],
+    obs, p, valid, selected, levels, fitted)
 } # frequency
 
 # Annual maxima of complete rolling accumulations, grouped by ending date.

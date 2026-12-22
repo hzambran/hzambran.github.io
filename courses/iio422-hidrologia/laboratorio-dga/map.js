@@ -9,6 +9,7 @@ const dialog = $('stationMap');
 const number = n => n.toLocaleString('es-CL', {maximumFractionDigits:1});
 const date = d => d.split('-').reverse().join('/');
 const day = 86400000;
+let radiusLayer;
 let map, clusters, highlight, context, stations, active, series, basins, riverIndex;
 let index, matches;
 const visibleRivers = new Map();
@@ -205,7 +206,8 @@ function renderStations() {
     rows.reduce((nearest,s)=>distance(s)<distance(nearest) ? s : nearest);
   inspect(target);
   if (!basin && !map.getBounds().contains([target.lat,target.lon])) map.panTo([target.lat,target.lon]);
-  $('mapTitle').textContent = tab === 'climate' ? 'Estaciones para climograma' :
+  $('mapTitle').textContent = context.anchor ? variables[key]+' · ≤ '+number(context.radius)+' km de '+context.anchor.name :
+    tab === 'climate' ? 'Estaciones para climograma' :
     tab === 'pq' ? 'Estación de ' + variables[key].toLowerCase() : 'Estaciones DGA';
 }
 
@@ -237,7 +239,7 @@ async function showCoverage() {
     context.choose(current.id,target,$('mapFrom').value,$('mapTo').value);
   };
   $('mapHelp').textContent = target!==current.key ? 'Estás consultando otra serie. El análisis usará '+variables[target].toLowerCase()+'.' :
-    tab==='climate' ? 'Se usará la precipitación de esta estación. Revisa la selección de temperatura.' :
+    tab==='climate' ? (key==='p'?'Se usará la precipitación de esta estación.':'Se usará la temperatura de esta estación.') :
     tab==='pq' ? 'Esta selección cambia solo la estación de '+variables[key].toLowerCase()+'.' :
     'La serie elegida se usará en el análisis.';
   const panel = $('coverageInfo');
@@ -320,6 +322,13 @@ export async function openMap(options) {
   active = stations.get(code)?.[0];
   const start = active || options.list[0];
   map.setView([start.lat,start.lon],8,{animate:false});
+  radiusLayer?.remove();
+  if (options.anchor) {
+    const {lat,lon} = options.anchor;
+    radiusLayer = L.circle([lat,lon],{radius:1000*options.radius,interactive:false,
+      color:'#7545b5',weight:2,dashArray:'6 4',fillOpacity:0.04}).addTo(map);
+    map.fitBounds(radiusLayer.getBounds(),{padding:[16,16],maxZoom:12,animate:false});
+  }
   selectBasin();
   updateRivers();
 }
