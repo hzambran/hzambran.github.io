@@ -3,7 +3,7 @@ import {fetchFile, runR} from './engine.js';
 import {monthlyRows,describe} from './explore.js';
 import {indices,indexSeries} from './indices.js';
 const indexParameters = new Map();
-let sheet = null;
+let sheet = null, annualFits = null;
 const $ = id => document.getElementById(id);
 const val = id => $(id).value;
 const label = id => $(id).selectedOptions[0].text;
@@ -41,6 +41,7 @@ function clear() {
   $('chart').replaceChildren();
   $('legend').textContent = '';
   sheet = null;
+  annualFits = null;
   for (const id of ['chartPanel','summary','fit','sheet','indexTools','trendPanel','png']) $(id).hidden = true;
   status(prompts[tab]);
 }
@@ -155,7 +156,8 @@ function configure() {
     if (!normal) $('family').add(new Option('Normal','norm'));
   } else normal?.remove();
   $('autoText').textContent = climate?'Buscar la temperatura más cercana':'Buscar la precipitación más cercana al caudal';
-  $('annual').hidden = tab!=='extremes';
+  $('annual').hidden = $('cdf').hidden = tab!=='extremes';
+  if (tab==='extremes') showCDF();
   $('indices').hidden = !index;
   $('idf').hidden = tab!=='idf';
   $('other').replaceChildren();
@@ -450,6 +452,35 @@ function draw(rows, title, unit, annual, well, average, trend) {
   $('reset').onclick = () => graph.resetZoom();
 }
 
+// Match lmom's k = −ξ, the Pearson III skew sign and the original X scale.
+function showCDF() {
+  const family = val('family'), low = val('tail')==='low';
+  const phi = 'Φ es la función de distribución normal estándar. σ > 0.';
+  let formula, note;
+  if (family==='gev') {
+    formula = (low?'F(x) = 1 − G(−x)':'F(x) = G(x)')+
+      '<br>G(y) = exp{−[1 − k z]<sup>1/k</sup>} &nbsp; (k ≠ 0, 1 − k z > 0)'+
+      '<br>G(y) = exp{−exp(−z)} &nbsp; (k = 0)';
+    note = 'z = (y − μ) / σ, σ > 0, k = −ξ. Si 1 − k z ≤ 0, G vale 1 para k > 0 y 0 para k < 0.'+
+      (low?' Para mínimos, G corresponde a −X.':'');
+  } else if (family==='pe3' || family==='lp') {
+    const log = family==='lp';
+    formula = 'F(x) = P(a, u) &nbsp; (g > 0)<br>F(x) = 1 − P(a, u) &nbsp; (g < 0)'+
+      '<br>F(x) = Φ(z) &nbsp; (g = 0)';
+    note = (log?'y = ln(x) para x > 0. Si x ≤ 0, F(x) = 0.':'y = x.')+
+      ' z = (y − μ) / σ. Para asimetría g ≠ 0, a = 4 / g² y u = a + 2z / g. '+
+      'P(a, u) es la distribución acumulada gamma de forma a y escala 1, igual a 0 para u ≤ 0. '+phi;
+  } else {
+    const y = {norm:'x',ln:'ln(x)',ln3:'ln(x − γ)'}[family];
+    formula = 'F(x) = Φ(('+y+' − μ) / σ)';
+    note = (family==='norm'?'':family==='ln'?'Para x ≤ 0, F(x) = 0. ':
+      'γ es el umbral. Para x ≤ γ, F(x) = 0. ')+phi;
+  }
+  $('cdf').innerHTML = '<small>'+label('family')+' · '+label('tail')+'</small>'+
+    '<h2 id="cdfTitle">Función de distribución acumulada</h2>'+
+    '<div class="formula">'+formula+'</div><p class="hint">F(x) = Pr(X ≤ x). '+note+'</p>';
+}
+
 async function extremes(rows, unit, station) {
   const low = val('tail') === 'low';
   const years = new Map();
@@ -483,22 +514,82 @@ async function extremes(rows, unit, station) {
   draw(all.map(a=>[new Date(Date.UTC(a.year,0,1)),a.keep?a.value:null]),label('tail'),unit,true,false);
   if (data.length < 10 || new Set(data).size === 1)
     throw new Error('Para ajustar se necesitan al menos 10 años válidos y extremos que varíen.');
-  const family = val('family'), method = val('method'), test = val('test'), criterion = val('criterion');
-  status('Ajustando en R · 199 réplicas con reestimación…');
-  const temperature = station.key.startsWith('t');
-  const result = await runR('frequency(data, low, family, method, test, criterion, temperature=temperature)',
-                            {data, low, family, method, test, criterion, temperature});
-  const names = {gev:['μ','σ','k = −ξ'],lp:['μ ln','σ ln','Asimetría ln'],ln:['μ ln','σ ln'],
-    ln3:['Umbral γ','μ ln(X − γ)','σ ln(X − γ)'],pe3:['μ','σ','Asimetría'],norm:['μ','σ']}[family];
-  const offset = 6+names.length;
-  const scores = [...result.slice(3,6),...result.slice(offset,offset+(temperature?3:2))];
-  const [ks,ad,pks,pad,nks,nad,aic,aicc,bic] = result.slice(-15-data.length);
+  const method = val('method'), temperature = station.key.startsWith('t');
+  const models = [...$('family').options];
+  const fits = [];
+  // Fit each eligible family once. A support or convergence failure affects one row only.
+  for (const {value:family,text:name} of models) {
+    status('Ajustando '+name+' · '+(fits.length+1)+' de '+models.length+' · 199 réplicas por distribución…');
+    try {
+      const result = await runR('frequency(data, low, family, method, temperature=temperature)',
+                                {data,low,family,method,temperature});
+      const [ks,ad,pks,pad,nks,nad,AIC,AICc,BIC] = result;
+      fits.push({family,name,ks,ad,pks,pad,nks,nad,AIC,AICc,BIC,
+        params:result.slice(9,-6-data.length),levels:result.slice(-6-data.length,-data.length),
+        fitted:result.slice(-data.length)});
+    } catch (error) {
+      fits.push({family,name,error:error.message.replace(/^Error in `[^`]*`: /,'')});
+    }
+  }
+  annualFits = {fits,data,unit,low};
+  renderFits();
+}
+
+// Rank on full precision. Retain rejected and inconclusive results for comparison.
+function fitComparison(fits) {
+  const criterion = val('criterion'), alpha = parseInt(val('alpha'))/100;
+  const score = fit=>Number.isFinite(fit[criterion])?fit[criterion]:Infinity;
+  const sorted = [...fits].sort((a,b)=>score(a)-score(b));
+  const best = score(sorted[0]);
+  const headers = ['Distribución','p · KS','p · AD','AIC','AICc','BIC','Δ '+criterion];
+  const test = val('test')==='ks'?'pks':'pad';
+  const ranked = sorted.filter(fit=>Number.isFinite(score(fit)));
+  const rejected = ranked.filter(fit=>fit[test]<=alpha);
+  let warning = '';
+  if (!ranked.length) warning = 'Ninguna distribución pudo ajustarse a estos datos.';
+  else if (rejected.length===ranked.length) warning = 'La prueba seleccionada rechaza todos los ajustes disponibles.';
+  else if (rejected.some(fit=>score(fit)===best)) warning = 'La prueba seleccionada rechaza un ajuste con el menor '+criterion+'.';
+  else if (ranked.some(fit=>score(fit)===best && !Number.isFinite(fit[test])))
+    warning = 'El menor '+criterion+' tiene una prueba de ajuste no concluyente.';
+  const pCell = p=>Number.isFinite(p) && p<=alpha?
+    '<span class="rejected">'+fmt(p,4)+' · Rechazo</span>':fmt(p,4);
+  const rows = sorted.map(fit=>{
+    const delta = score(fit)-best;
+    const select = '<button type="button" data-family="'+fit.family+'" aria-pressed="'+
+      (fit.family===val('family'))+'">'+fit.name+'</button>';
+    const badge = fit.error?'Sin ajuste':delta===0?'Menor '+criterion:'';
+    const name = select+(badge?'<span class="'+(fit.error?'unavailable':'bestFit')+'">'+badge+'</span>':'');
+    const values = [pCell(fit.pks),pCell(fit.pad),fmt(fit.AIC,3),fmt(fit.AICc,3),fmt(fit.BIC,3),fmt(delta,3)];
+    return [name,...values.map((v,i)=>'<span class="mobileLabel" aria-hidden="true">'+headers[i+1]+'</span>'+v)];
+  });
+  return '<section id="comparison"><h2>Comparación de distribuciones</h2>'+
+    '<p class="hint">'+label('method')+' · Orden por '+criterion+'. Selecciona una distribución para ver su fórmula y ajuste.</p>'+
+    (warning?'<p class="fitWarning">'+warning+'</p>':'')+table(headers,rows)+
+    '<p class="hint">'+(val('method')==='mle'?'El menor '+criterion+' indica el mejor ajuste relativo. ':
+      'Con MOM o PWM el mínimo es orientativo. Usa MLE para comparar formalmente los criterios. ')+
+    'Δ mide la diferencia con el mínimo. El resaltado no implica que el modelo supere las pruebas. '+
+    'Rechazo si p ≤ '+val('alpha')+'. El guion indica un valor no disponible.</p></section>';
+}
+
+// Changing the displayed family, test, significance or ranking reuses the same simulations.
+function renderFits() {
+  qq?.destroy();
+  qq = null;
+  const {fits,data,unit,low} = annualFits;
+  const family = val('family'), method = val('method'), test = val('test');
+  const fit = fits.find(row=>row.family===family);
+  const comparison = fitComparison(fits);
+  $('fit').hidden = false;
+  if (fit.error) {
+    $('fit').innerHTML = '<h2>Sin ajuste · '+label('family')+'</h2><p class="hint"></p>'+comparison;
+    $('fit').querySelector('p').textContent = fit.error;
+    return;
+  }
+  const {ks,ad,pks,pad,nks,nad,AIC,AICc,BIC,params,levels,fitted} = fit;
+  const names = {gev:['μ','σ','k = −ξ'],lp:['μ ln','σ ln','Asimetría g de ln(X)'],ln:['μ ln','σ ln'],
+    ln3:['Umbral γ','μ ln(X − γ)','σ ln(X − γ)'],pe3:['μ','σ','Asimetría g'],norm:['μ','σ']}[family];
   const decision = p=>!Number.isFinite(p)?'No concluyente':
     p<=parseInt(val('alpha'))/100?'Se rechaza H₀':'No se rechaza H₀';
-  const levels = result.slice(-6-data.length,-data.length);
-  const fitted = result.slice(-data.length);
-  const best = Math.min(...scores.filter(Number.isFinite));
-  const comparison = scores.map((v,i)=>[$('family').options[i].text,fmt(v),fmt(v-best)]);
   const tests = [['Kolmogorov–Smirnov · D',ks,pks,nks],['Anderson–Darling · A²',ad,pad,nad]];
   const diagnostics = tests.map(([name,stat,p,n])=>[name,fmt(stat,5),fmt(p,4),fmt(Math.sqrt(p*(1-p)/n),3),n+'/199',decision(p)]);
   const notes = [Number.isFinite(pks) && Number.isFinite(pad) && decision(pks)!==decision(pad)?
@@ -508,21 +599,18 @@ async function extremes(rows, unit, station) {
     new Set(data).size<data.length?'Hay empates. Interpreta las pruebas con cautela.':'',
     !Number.isFinite(pks) || !Number.isFinite(pad)?'Sin decisión cuando faltan réplicas válidas o precisión numérica.':''].join(' ');
   $('fit').innerHTML = `<small>${label('family')} · ${label('method')}</small>
-    <h2>${decision(result[1])} · ${label('test')}</h2>
+    <h2>${decision(test==='ks'?pks:pad)} · ${label('test')}</h2>
     <p class="hint">H₀ · Los extremos siguen la distribución seleccionada. Se rechaza si p ≤ α = ${val('alpha')}. ${notes}</p>
-    <h2>Parámetros estimados</h2>${table(names,[names.map((_,i)=>fmt(result[6+i],6))])}
+    <h2>Parámetros estimados</h2>${table(names,[params.map(v=>fmt(v,6))])}
     <h2>Bondad de ajuste e información</h2>
     ${table(['Prueba','Estadístico','p','EE de p','Réplicas','Decisión'],diagnostics)}
-    ${table(['AIC','AICc','BIC'],[[fmt(aic,3),fmt(aicc,3),fmt(bic,3)]])}
-    <p class="hint">${method==='mle'?'':'Para MOM y PWM estos valores se evalúan en los parámetros elegidos y son orientativos. '}Los criterios de información no deciden el rechazo de H₀. Para comparar modelos usa el cuadro MLE.</p>
+    ${table(['AIC','AICc','BIC'],[[fmt(AIC,3),fmt(AICc,3),fmt(BIC,3)]])}
+    ${comparison}
     <h2>Cuantiles observados y ajustados</h2>
     <p class="hint">Cada punto representa un año. La línea diagonal indica coincidencia entre los cuantiles del modelo y los observados, ordenados con posiciones de Weibull.</p>
     <div id="qq"></div>
     <h2>Niveles de retorno · ${unit}</h2>${table(['2 años','5 años','10 años','20 años','50 años','100 años'],[levels.map(v=>fmt(v,3))])}
-    <p class="hint">Probabilidad anual de ${low?'no excedencia':'excedencia'} de 1/T. Los niveles para T mayor que el registro son extrapolaciones.</p>
-    <h2>Comparación por ${criterion} · MLE</h2>${table(['Distribución',criterion,'Δ'],comparison)}
-    <p class="hint">El menor criterio indica mejor ajuste relativo entre modelos estimados por máxima verosimilitud sobre los mismos años. El guion indica un ajuste no disponible.</p>`;
-  $('fit').hidden = false;
+    <p class="hint">Probabilidad anual de ${low?'no excedencia':'excedencia'} de 1/T. Los niveles para T mayor que el registro son extrapolaciones.</p>`;
   const ordered = [...data].sort((a,b)=>a-b);
   const limits = [Math.min(...ordered,...fitted), Math.max(...ordered,...fitted)];
   qq = new Dygraph($('qq'),fitted.map((x,i)=>[x,x,ordered[i]]),{
@@ -619,7 +707,20 @@ async function init() {
   options('variable',Object.entries(variables),'q');
   $('fields').disabled = false;
   $('controls').onsubmit = event => { event.preventDefault(); run(); };
+  $('fit').onclick = event=>{
+    const button = event.target.closest('button[data-family]');
+    if (!button) return;
+    $('family').value = button.dataset.family;
+    showCDF();
+    renderFits();
+    $('cdf').scrollIntoView({block:'start'});
+  };
   $('controls').onchange = event => {
+    if (tab==='extremes') {
+      const id = event.target.id;
+      if (id==='family' || id==='tail') showCDF();
+      if (annualFits && ['family','criterion','alpha','test'].includes(id)) return renderFits();
+    }
     if (event.target.type==='date') [...$('period').children].forEach(b=>b.setAttribute('aria-pressed',false));
     if (event.target.type!=='search' && event.target.id!=='index') clear();
   };

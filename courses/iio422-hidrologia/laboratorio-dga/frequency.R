@@ -114,7 +114,7 @@ fit.model <- function(x, family, method) {
 } # fit.model
 
 # Calibrate both tests with the same simulations and refit each sample once.
-frequency <- function(data, low, family, method, test, criterion, B = 199L, temperature = FALSE) {
+frequency <- function(data, low, family, method, B = 199L, temperature = FALSE) {
   models <- c("gev", "lp", "ln", "ln3", "pe3", if (temperature) "norm")
   if (!family %in% models) stop("Distribución no disponible para esta variable.")
   n <- length(data)
@@ -122,7 +122,8 @@ frequency <- function(data, low, family, method, test, criterion, B = 199L, temp
   reflect <- low && family == "gev"
   x <- sort(if (reflect) -data else data)
   par <- fit.model(x, family, method)
-  if (!all(is.finite(log.density(x, family, par))))
+  density <- log.density(x, family, par)
+  if (!all(is.finite(density)))
     stop("Hay valores fuera del soporte del ajuste. Prueba otro método o distribución.")
   quant <- function(p) {
     switch(family, gev = lmom::quagev(p, par), lp = exp(lmom::quape3(p, par)),
@@ -151,30 +152,17 @@ frequency <- function(data, low, family, method, test, criterion, B = 199L, temp
   p <- (1 + rowSums(sims >= obs, na.rm = TRUE)) / (1 + valid)
   p[valid < 0.95 * B | !is.finite(obs)] <- NA_real_
 
-  # Evaluate the selected parameters and retain a separate MLE comparison.
-  criteria <- function(sample, model, theta) {
-    k <- length(theta)
-    ll <- sum(log.density(sample, model, theta))
-    if (!is.finite(ll)) return(rep(NA_real_, 3))
-    -2 * ll + c(2 * k, 2 * k * n / (n - k - 1), k * log(n))
-  } # criteria
-  selected <- criteria(x, family, par)
-  scores <- vapply(models, function(model) {
-    sample <- if (low && model == "gev") -data else data
-    values <- if (family == model && method == "mle") selected else
-      tryCatch(criteria(sample, model, fit.model(sample, model, "mle")), error = function(e) rep(NA_real_, 3))
-    values[match(criterion, c("AIC", "AICc", "BIC"))]
-  }, numeric(1)) # model
+  # Always score the same parameters used for both bootstrap tests.
+  k <- length(par)
+  criteria <- -2 * sum(density) + c(AIC = 2 * k, AICc = 2 * k * n / (n - k - 1), BIC = k * log(n))
   periods <- c(2, 5, 10, 20, 50, 100)
   levels <- quant(if (low && !reflect) 1 / periods else 1 - 1 / periods)
   if (reflect) levels <- -levels
   # Pair ordered observations with fitted quantiles at Weibull positions.
   probs <- seq_len(n) / (n + 1)
   fitted <- if (reflect) -quant(1 - probs) else quant(probs)
-  # Keep the original primary statistic, scores and parameters in place.
-  main <- match(test, c("ks", "ad"))
-  c(obs[main], p[main], valid[main], scores[1:3], par, scores[-(1:3)],
-    obs, p, valid, selected, levels, fitted)
+  # The first nine values form the diagnostics shared by the table and detail view.
+  c(obs, p, valid, criteria, par, levels, fitted)
 } # frequency
 
 # Annual maxima of complete rolling accumulations, grouped by ending date.

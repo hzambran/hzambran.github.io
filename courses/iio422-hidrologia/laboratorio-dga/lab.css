@@ -194,3 +194,30 @@ body:has(#indexTools:not([hidden])) #kicker{text-transform:none}
 @media(max-width:640px){
   .memory{grid-template-columns:1fr}
 }
+
+/* Annual CDF and comparison of fits on the same sample. */
+#cdf{scroll-margin-top:14px}
+.formula{margin:14px 0;padding:12px 16px;border-left:3px solid var(--teal);border-radius:5px;background:var(--light);font:19px/1.7 Georgia,serif}
+#comparison{margin:22px 0}
+#comparison .table{max-height:none}
+#comparison table{font-variant-numeric:tabular-nums}
+#comparison :is(td,th):not(:first-child){white-space:nowrap}
+#comparison button{padding:3px 0;text-align:left;background:none;border:0}
+#comparison button:hover,#comparison button[aria-pressed=true]{text-decoration:underline;text-underline-offset:3px}
+#comparison tr:has(.bestFit){background:#def4ed;font-weight:600}
+.bestFit,.unavailable{display:block;width:fit-content;font-size:12px;color:var(--muted)}
+.bestFit{color:white;background:var(--teal);padding:2px 7px;border-radius:5px}
+.rejected{color:#a33818;font-weight:600}
+.fitWarning{padding:10px 12px;color:#8a391c;background:#fff1e6;border-radius:8px;font-weight:600}
+.mobileLabel{display:none}
+@media(max-width:640px){
+  .formula{font-size:17px;padding:10px}
+  #comparison :is(table,tbody){display:block;font-size:13px}
+  #comparison thead{position:absolute;clip-path:inset(50%)}
+  #comparison tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;margin-bottom:8px}
+  #comparison td:first-child{grid-column:1/-1}
+  #comparison td:not(:first-child){white-space:normal;text-align:left;overflow-wrap:anywhere}
+  #comparison td:last-child{grid-area:2/3}
+  #comparison td:nth-child(n+4):not(:last-child){border:0}
+  .mobileLabel{display:block;color:var(--muted);font-size:12px;font-weight:500}
+}
