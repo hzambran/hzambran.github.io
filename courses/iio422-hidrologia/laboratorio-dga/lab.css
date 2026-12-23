@@ -108,7 +108,7 @@ footer.wrap{padding:14px 0 30px}
 #sheetMeta{margin-top:5px}
 .sheetTools,.indexTools{display:flex;align-items:center;gap:10px;margin-top:16px}
 .sheetTools h3{font-size:16px;margin:0 auto 0 0}
-#familyFilter{width:auto;max-width:100%;font-size:14px;height:36px;margin:0;padding:6px}
+#indexClass,#familyFilter{width:auto;max-width:100%;font-size:14px;height:36px;margin:0;padding:6px}
 #sheetCount{margin:6px 0 12px}
 #cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px;max-height:450px;overflow:auto;padding:3px 6px 4px 3px}
 #cards button{display:flex;flex-direction:column;gap:5px;text-align:left;min-width:0;padding:12px 14px;border-color:var(--line);border-top:3px solid var(--accent);border-radius:10px;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -135,11 +135,11 @@ footer.wrap{padding:14px 0 30px}
   #cards svg{width:100%;height:26px}
   #cards strong,#sheetName{font-size:18px}
   #cards .caption{font-size:12px}
-  #familyFilter{width:100%}
+  #indexClass,#familyFilter{width:100%}
 }
 body:has(#indexTools:not([hidden])) #kicker{text-transform:none}
 @media print{
-  body:has(#sheet:not([hidden])) :is(header,nav,footer,#controls,#chartPanel,#summary,#results>details,#sheetCSV,#familyFilter,#sheetCount,#unavailable){display:none}
+  body:has(#sheet:not([hidden])) :is(header,nav,footer,#controls,#chartPanel,#summary,#results>details,#sheetCSV,#indexClass,#familyFilter,#sheetCount,#unavailable){display:none}
   body:has(#sheet:not([hidden])) main.wrap{display:block;margin:0;width:100%}
   #sheet{padding:0;box-shadow:none;border:none}
   #cards{max-height:none;overflow:visible;grid-template-columns:repeat(3,1fr);gap:6px}
@@ -221,3 +221,12 @@ body:has(#indexTools:not([hidden])) #kicker{text-transform:none}
   #comparison td:nth-child(n+4):not(:last-child){border:0}
   .mobileLabel{display:block;color:var(--muted);font-size:12px;font-weight:500}
 }
+#cards .classification{font-size:11px;font-weight:600;padding:2px 6px;background:#fff1de;color:#884310;border-radius:4px}
+#cards .classification.core{background:#e2f4f1;color:#006664}
+.returnPlot{overflow-x:auto;margin:12px 0}
+.returnPlot svg{width:100%;min-width:470px;height:auto;stroke:none;font-size:15px;fill:var(--ink)}
+.returnPlot path{stroke:var(--line);stroke-width:1}
+.returnPlot polygon{fill:#c3e8ec;fill-opacity:.8;stroke:#69b5bf;stroke-width:1}
+.returnPlot polyline{fill:none;stroke:var(--teal);stroke-width:3}
+.returnPlot circle{fill:var(--teal);stroke:white;stroke-width:1.2}
+#cdf p,.formula{overflow-wrap:anywhere}

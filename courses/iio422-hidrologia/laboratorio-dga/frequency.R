@@ -113,8 +113,20 @@ fit.model <- function(x, family, method) {
   unpack(opt$par)
 } # fit.model
 
-# Calibrate both tests with the same simulations and refit each sample once.
-frequency <- function(data, low, family, method, B = 199L, temperature = FALSE) {
+# Keep the first occurrence date. The UI applies coverage to each full year.
+annual.extremes <- function(values, first, start.month, low) {
+  values[!is.finite(values)] <- NA_real_
+  if (all(is.na(values))) return(numeric())
+  dates <- as.Date(first) + seq_along(values) - 1L
+  x <- zoo::zoo(values, dates)
+  # daily2annual identifies the extreme function by its literal name.
+  a <- if (low) hydroTSM::daily2annual(x, min, na.rm = FALSE, start.month = start.month) else
+                hydroTSM::daily2annual(x, max, na.rm = FALSE, start.month = start.month)
+  as.numeric(rbind(as.numeric(zoo::index(a)), as.numeric(a)))
+} # annual.extremes
+
+# Calibrate both tests and the return levels with one refit per sample.
+frequency <- function(data, low, family, method, B = 199L, temperature = FALSE, confidence = NULL) {
   models <- c("gev", "lp", "ln", "ln3", "pe3", if (temperature) "norm")
   if (!family %in% models) stop("Distribución no disponible para esta variable.")
   n <- length(data)
@@ -125,11 +137,17 @@ frequency <- function(data, low, family, method, B = 199L, temperature = FALSE) 
   density <- log.density(x, family, par)
   if (!all(is.finite(density)))
     stop("Hay valores fuera del soporte del ajuste. Prueba otro método o distribución.")
-  quant <- function(p) {
-    switch(family, gev = lmom::quagev(p, par), lp = exp(lmom::quape3(p, par)),
-           ln = qlnorm(p, par[1], par[2]), ln3 = lmom::qualn3(p, par),
-           pe3 = lmom::quape3(p, par), norm = qnorm(p, par[1], par[2]))
+  quant <- function(p, theta = par) {
+    switch(family, gev = lmom::quagev(p, theta), lp = exp(lmom::quape3(p, theta)),
+           ln = qlnorm(p, theta[1], theta[2]), ln3 = lmom::qualn3(p, theta),
+           pe3 = lmom::quape3(p, theta), norm = qnorm(p, theta[1], theta[2]))
   } # quant
+  # Reflect GEV minima back to the original scale before taking percentiles.
+  periods <- c(2, 5, 10, 20, 50, 100)
+  prob <- if (low && !reflect) 1 / periods else 1 - 1 / periods
+  returns <- function(theta) {
+    if (reflect) -quant(prob, theta) else quant(prob, theta)
+  } # returns
   statistic <- function(sample, theta) {
     f <- switch(family, gev = lmom::cdfgev(sample, theta),
                 lp = lmom::cdfpe3(log(sample), theta), ln = plnorm(sample, theta[1], theta[2]),
@@ -144,8 +162,10 @@ frequency <- function(data, low, family, method, B = 199L, temperature = FALSE) 
   sims <- replicate(B, tryCatch({
     sample <- sort(quant(runif(n)))
     theta <- fit.model(sample, family, method)
-    statistic(sample, theta)
-  }, error = function(e) rep(NA_real_, 2)))
+    c(statistic(sample, theta), returns(theta))
+  }, error = function(e) rep(NA_real_, 2 + length(periods))))
+  boot <- sims[-(1:2), , drop = FALSE]
+  sims <- sims[1:2, , drop = FALSE]
   # A bootstrap sample outside its refitted support has infinite AD distance.
   # Keep it in the upper tail. Exclude only failed or undefined fits.
   valid <- rowSums(!is.na(sims))
@@ -155,14 +175,23 @@ frequency <- function(data, low, family, method, B = 199L, temperature = FALSE) 
   # Always score the same parameters used for both bootstrap tests.
   k <- length(par)
   criteria <- -2 * sum(density) + c(AIC = 2 * k, AICc = 2 * k * n / (n - k - 1), BIC = k * log(n))
-  periods <- c(2, 5, 10, 20, 50, 100)
-  levels <- quant(if (low && !reflect) 1 / periods else 1 - 1 / periods)
-  if (reflect) levels <- -levels
+  levels <- returns(par)
   # Pair ordered observations with fitted quantiles at Weibull positions.
   probs <- seq_len(n) / (n + 1)
   fitted <- if (reflect) -quant(1 - probs) else quant(probs)
   # The first nine values form the diagnostics shared by the table and detail view.
-  c(obs, p, valid, criteria, par, levels, fitted)
+  result <- c(obs, p, valid, criteria, par, levels, fitted)
+  if (is.null(confidence)) return(result)
+  stopifnot(is.finite(confidence), confidence > 0, confidence < 1)
+  # Pointwise percentiles conditional on successful refits. The UI flags
+  # failures above 5%. Suppress intervals if most refits fail.
+  ok <- colSums(!is.finite(boot)) == 0L
+  limits <- matrix(NA_real_, 2, length(periods))
+  if (sum(ok) > B / 2) {
+    tails <- (1 + c(-confidence, confidence)) / 2
+    limits <- apply(boot[, ok, drop = FALSE], 1, stats::quantile, probs = tails, type = 8)
+  }
+  c(result, sum(ok), limits[1, ], limits[2, ])
 } # frequency
 
 # Annual maxima of complete rolling accumulations, grouped by ending date.

@@ -185,7 +185,7 @@ function stationChanged() {
     const available = k=>lookup(k,code) || (k==='t' && lookup('tn',code) && lookup('tx',code));
     const choices = Object.values(indices).filter(def=>def.keys.every(available));
     const preferred = choices.find(d=>d.keys[0]===val('variable'));
-    options('index',choices.map(d=>[d.id,d.id+' · '+d.title]),preferred?.id);
+    options('index',choices.map(d=>[d.id,d.code+' · '+d.title+' · '+d.group]),preferred?.id);
     indexChanged();
   }
   datesChanged();
@@ -200,8 +200,8 @@ function indexChanged() {
     $('paramName').textContent = title;
     Object.assign($('param'),{min,max,value:indexParameters.get(def.id)??value,step:max?1:'any'});
   }
-  $('definition').textContent = def.title+' · '+def.unit+' · '+
-    ({year:'anual',month:'anual y mensual',summer:'noviembre a marzo',south:'julio a junio'})[def.period];
+  $('definition').textContent = def.group+' · '+def.title+' · '+def.unit+' · '+
+    ({calendar:'calendario de referencia',year:'anual',month:'anual y mensual',summer:'noviembre a marzo',south:'julio a junio'})[def.period];
   $('param').disabled = !def.param;
   if (sheet) showIndex(def.id);
 }
@@ -407,16 +407,19 @@ function draw(rows, title, unit, annual, well, average, trend) {
   $('chart').className = '';
   $('zoom').hidden = false;
   const points = annual || well || rows.length < 30;
-  const yearlyIndex = annual && tab==='indices';
-  const span = yearlyIndex ? 183*day : day;
+  const span = annual ? 183*day : day;
   const x = {valueFormatter:v=>annual?iso(v).slice(0,4):display(v)};
+  if (tab==='indices' && title==='TX95t') {
+    x.valueFormatter = v=>display(v).slice(0,5);
+    x.axisLabelFormatter = v=>display(v).slice(0,5);
+  }
   // Keep readable year labels on narrow screens and when zooming.
-  if (yearlyIndex) x.ticker = (min,max,pixels)=>{
+  if (annual) x.ticker = (min,max,pixels)=>{
     const first = new Date(min).getUTCFullYear(), last = new Date(max).getUTCFullYear();
     const step = Math.max(1,Math.ceil((last-first)/Math.max(1,Math.floor(pixels/62))));
     const ticks = [];
     for (let year=first;year<=last;year++) {
-      const v = Date.UTC(year,0,1);
+      const v = Date.UTC(year,tab==='extremes'?Number(val('annualMonth'))-1:0,1);
       if (v>=min && v<=max && !(year%step)) ticks.push({v,label:String(year)});
     }
     return ticks;
@@ -455,78 +458,97 @@ function draw(rows, title, unit, annual, well, average, trend) {
 // Match lmom's k = −ξ, the Pearson III skew sign and the original X scale.
 function showCDF() {
   const family = val('family'), low = val('tail')==='low';
-  const phi = 'Φ es la función de distribución normal estándar. σ > 0.';
-  let formula, note;
+  const log = family==='lp' || family==='ln';
+  const y = log?'ln(x)':family==='ln3'?'ln(x − γ)':'x';
+  const jac = log?'x ':family==='ln3'?'(x − γ) ':'';
+  const gaussian = 'f(x) = exp(−z² / 2) / ['+jac+'σ √(2π)]<br>'+
+    'F(x) = (1 / √(2π)) ∫<sub>−∞</sub><sup>z</sup> exp(−t² / 2) dt';
+  let parameters = 'μ ∈ ℝ es la media y σ > 0 la desviación estándar de '+y+'. z = ('+y+' − μ) / σ.';
+  let domain = log?'x > 0':family==='ln3'?'x > γ':'x ∈ ℝ';
+  let formula = gaussian;
+  if (family==='ln3') parameters += ' γ ∈ ℝ es el umbral inferior.';
   if (family==='gev') {
-    formula = (low?'F(x) = 1 − G(−x)':'F(x) = G(x)')+
-      '<br>G(y) = exp{−[1 − k z]<sup>1/k</sup>} &nbsp; (k ≠ 0, 1 − k z > 0)'+
-      '<br>G(y) = exp{−exp(−z)} &nbsp; (k = 0)';
-    note = 'z = (y − μ) / σ, σ > 0, k = −ξ. Si 1 − k z ≤ 0, G vale 1 para k > 0 y 0 para k < 0.'+
-      (low?' Para mínimos, G corresponde a −X.':'');
+    const prefix = low?'1 − ':'';
+    const bound = low?'−μ − σ/k':'μ + σ/k';
+    parameters = 'μ ∈ ℝ es la ubicación, σ > 0 la escala y k = −ξ ∈ ℝ la forma de la GEV de '+
+      (low?'−X. z = (−x − μ) / σ.':'X. z = (x − μ) / σ.');
+    domain = 'k > 0 ⇒ x '+(low?'> ':'< ')+bound+' · k < 0 ⇒ x '+(low?'< ':'> ')+bound+' · k = 0 ⇒ x ∈ ℝ';
+    formula = '<b>k ≠ 0</b> · 1 − k z > 0<br>'+
+      'f(x) = (1 − k z)<sup>1/k − 1</sup> exp[−(1 − k z)<sup>1/k</sup>] / σ<br>'+
+      'F(x) = '+prefix+'exp[−(1 − k z)<sup>1/k</sup>]<br>'+
+      '<b>k = 0</b> · Gumbel<br>f(x) = exp[−z − exp(−z)] / σ<br>'+
+      'F(x) = '+prefix+'exp[−exp(−z)]';
   } else if (family==='pe3' || family==='lp') {
-    const log = family==='lp';
-    formula = 'F(x) = P(a, u) &nbsp; (g > 0)<br>F(x) = 1 − P(a, u) &nbsp; (g < 0)'+
-      '<br>F(x) = Φ(z) &nbsp; (g = 0)';
-    note = (log?'y = ln(x) para x > 0. Si x ≤ 0, F(x) = 0.':'y = x.')+
-      ' z = (y − μ) / σ. Para asimetría g ≠ 0, a = 4 / g² y u = a + 2z / g. '+
-      'P(a, u) es la distribución acumulada gamma de forma a y escala 1, igual a 0 para u ≤ 0. '+phi;
-  } else {
-    const y = {norm:'x',ln:'ln(x)',ln3:'ln(x − γ)'}[family];
-    formula = 'F(x) = Φ(('+y+' − μ) / σ)';
-    note = (family==='norm'?'':family==='ln'?'Para x ≤ 0, F(x) = 0. ':
-      'γ es el umbral. Para x ≤ γ, F(x) = 0. ')+phi;
+    const bound = log?'exp(μ − 2σ/g)':'μ − 2σ/g';
+    domain = 'g > 0 ⇒ x > '+bound+' · g < 0 ⇒ '+(log?'0 < ':'')+'x < '+bound+' · g = 0 ⇒ '+domain;
+    parameters += ' g ∈ ℝ es la asimetría de '+y+'. Para g ≠ 0, a = 4/g² y u = a + 2z/g.';
+    formula = '<b>g ≠ 0</b> · u > 0<br>'+
+      'f(x) = 2 u<sup>a−1</sup> exp(−u) / ['+jac+'σ |g| Γ(a)]<br>'+
+      'F(x) = γ(a,u) / Γ(a) &nbsp; (g > 0)<br>F(x) = 1 − γ(a,u) / Γ(a) &nbsp; (g < 0)<br>'+
+      'γ(a,u) = ∫<sub>0</sub><sup>u</sup> t<sup>a−1</sup> exp(−t) dt &nbsp; · &nbsp; Γ(a) = ∫<sub>0</sub><sup>∞</sup> t<sup>a−1</sup> exp(−t) dt<br>'+
+      '<b>g = 0</b><br>'+gaussian;
   }
   $('cdf').innerHTML = '<small>'+label('family')+' · '+label('tail')+'</small>'+
-    '<h2 id="cdfTitle">Función de distribución acumulada</h2>'+
-    '<div class="formula">'+formula+'</div><p class="hint">F(x) = Pr(X ≤ x). '+note+'</p>';
+    '<h2 id="cdfTitle">Densidad f(x) y distribución acumulada F(x)</h2>'+
+    '<p><b>Parámetros</b> · '+parameters+'</p><div class="formula">'+formula+'</div>'+
+    '<p><b>Dominio</b> · '+domain+'</p><p class="hint">F(x) = Pr(X ≤ x). '+
+    (family==='norm'?'':'Fuera del dominio, f(x) = 0. En el límite inferior y por debajo, F(x) = 0. En el superior y por encima, F(x) = 1.')+'</p>';
 }
 
 async function extremes(rows, unit, station) {
   const low = val('tail') === 'low';
+  const startMonth = Number(val('annualMonth')), month = startMonth-1;
+  const yearOf = d=>d.getUTCFullYear()-Number(d.getUTCMonth()<month);
+  const boundary = year=>Date.UTC(year,month,1);
   const years = new Map();
   for (const [date,x] of rows) {
-    const year = date.getUTCFullYear();
+    const year = yearOf(date);
     if (!years.has(year)) years.set(year,{year,n:0,value:null,date:''});
-    const a = years.get(year);
-    if (!Number.isFinite(x)) continue;
-    if (!a.n || (low ? x < a.value : x > a.value)) {
-      a.value = x;
-      a.date = iso(date);
-    }
-    a.n++;
+    if (Number.isFinite(x)) years.get(year).n++;
+  }
+  status('Calculando extremos con hydroTSM::daily2annual…');
+  const result = await runR('annual.extremes(values, first, startMonth, low)',
+    {values:rows.map(r=>r[1]??NaN),first:iso(rows[0][0]),startMonth,low});
+  for (let i=0;i<result.length;i+=2) {
+    if (!Number.isFinite(result[i]) || !Number.isFinite(result[i+1])) continue;
+    const date = new Date(result[i]*day), a = years.get(yearOf(date));
+    a.value = result[i+1];
+    a.date = iso(date);
   }
   const all = [...years.values()];
   for (const a of all) {
-    const days = (Date.UTC(a.year+1,0,1)-Date.UTC(a.year,0,1))/day;
+    const days = (boundary(a.year+1)-boundary(a.year))/day;
     a.percent = 100*a.n/days;
-    a.keep = a.n > 0 && a.percent >= Number(val('coverage'));
+    a.keep = Number.isFinite(a.value) && a.percent >= Number(val('coverage'));
   }
   const data = all.filter(a => a.keep).map(a => a.value);
-  const detail = all.map(a => [a.year,a.date,fmt(a.value,4),a.n,fmt(a.percent,1)+' %',a.keep?'Sí':'No']);
+  const detail = all.map(a => [month?a.year+'/'+(a.year+1):a.year,a.date,fmt(a.value,4),a.n,fmt(a.percent,1)+' %',a.keep?'Sí':'No']);
   $('summary').innerHTML = `<h2>${data.length} de ${all.length} años incluidos</h2>
-    <p class="hint">Se aplica el umbral al año calendario completo. ${station.key==='w'?'Muestreo irregular de pozos. Los extremos observados pueden subestimar la variabilidad real.':''}</p>
+    <p class="hint">Año completo desde ${label('annualMonth').toLowerCase()} · El gráfico indica el año de inicio. ${station.key==='w'?'Muestreo irregular de pozos. Los extremos observados pueden subestimar la variabilidad real.':''}</p>
     <details><summary>Revisar valores y cobertura anual</summary>${table(['Año','Fecha',unit,'Días','Cobertura','Usado'],detail)}</details>`;
   $('summary').hidden = false;
-  $('download').onclick = () => download(['anio,fecha,valor,dias,cobertura_pct,incluido',
-    ...all.map(a=>[a.year,a.date,a.value,a.n,a.percent,a.keep].join(','))].join('\n'),
+  $('download').onclick = () => download(['anio,fecha,valor,dias,cobertura_pct,incluido,inicio,fin',
+    ...all.map(a=>[a.year,a.date,a.value,a.n,a.percent,a.keep,iso(boundary(a.year)),iso(boundary(a.year+1)-day)].join(','))].join('\n'),
     [station.id,station.key,val('tail')].join('-'));
   if (!data.length) throw new Error('Ningún año supera el umbral. Revisa las fechas y la cobertura.');
-  draw(all.map(a=>[new Date(Date.UTC(a.year,0,1)),a.keep?a.value:null]),label('tail'),unit,true,false);
+  draw(all.map(a=>[new Date(boundary(a.year)),a.keep?a.value:null]),label('tail'),unit,true,false);
   if (data.length < 10 || new Set(data).size === 1)
     throw new Error('Para ajustar se necesitan al menos 10 años válidos y extremos que varíen.');
   const method = val('method'), temperature = station.key.startsWith('t');
+  const B = Number(val('replicas')), confidence = Number(val('confidence'));
   const models = [...$('family').options];
   const fits = [];
   // Fit each eligible family once. A support or convergence failure affects one row only.
   for (const {value:family,text:name} of models) {
-    status('Ajustando '+name+' · '+(fits.length+1)+' de '+models.length+' · 199 réplicas por distribución…');
+    status('Ajustando '+name+' · '+(fits.length+1)+' de '+models.length+' · '+B+' réplicas por distribución…');
     try {
-      const result = await runR('frequency(data, low, family, method, temperature=temperature)',
-                                {data,low,family,method,temperature});
+      const output = await runR('frequency(data, low, family, method, B, temperature, confidence)',
+                                {data,low,family,method,B,temperature,confidence});
+      const result = output.slice(0,-13);
       const [ks,ad,pks,pad,nks,nad,AIC,AICc,BIC] = result;
       fits.push({family,name,ks,ad,pks,pad,nks,nad,AIC,AICc,BIC,
         params:result.slice(9,-6-data.length),levels:result.slice(-6-data.length,-data.length),
-        fitted:result.slice(-data.length)});
+        fitted:result.slice(-data.length),count:output.at(-13),lower:output.slice(-12,-6),upper:output.slice(-6)});
     } catch (error) {
       fits.push({family,name,error:error.message.replace(/^Error in `[^`]*`: /,'')});
     }
@@ -571,6 +593,36 @@ function fitComparison(fits) {
     'Rechazo si p ≤ '+val('alpha')+'. El guion indica un valor no disponible.</p></section>';
 }
 
+// Plot the estimated curve independently of the two percentile limits.
+function returnLevels(fit,unit) {
+  const {levels,lower,upper,count} = fit;
+  const periods = [2,5,10,20,50,100], confidence = label('confidence');
+  const band = [...lower,...upper].every(Number.isFinite);
+  const values = band?[...levels,...lower,...upper]:levels;
+  const min = Math.min(...values), range = Math.max(...values)-min || 1;
+  const x = i=>104+520*Math.log(periods[i]/2)/Math.log(50);
+  const y = v=>232-208*(v-min)/range;
+  const points = a=>a.map((v,i)=>x(i)+','+y(v));
+  const ticks = Array.from({length:5},(_,i)=>{
+    const v = min+range*i/4;
+    return '<path d="M104 '+y(v)+'h520"/><text x="94" y="'+(y(v)+5)+'" text-anchor="end">'+fmt(v,3)+'</text>';
+  }).join('');
+  const curve = '<svg viewBox="0 0 660 302" role="img" aria-label="Nivel de retorno en '+unit+(band?' con intervalo de confianza del '+confidence:'')+'">'+
+    ticks+(band?'<polygon points="'+[...points(lower),...points(upper).reverse()].join(' ')+'"/>':'')+
+    '<polyline points="'+points(levels).join(' ')+'"/>'+
+    periods.map((t,i)=>'<circle cx="'+x(i)+'" cy="'+y(levels[i])+'" r="4"/>'+
+      '<text text-anchor="middle" x="'+x(i)+'" y="260">'+t+'</text>').join('')+
+    '<text text-anchor="middle" x="364" y="291">Período de retorno (años) · escala logarítmica</text></svg>';
+  return '<section id="returnLevels"><h2>Niveles de retorno · '+unit+'</h2>'+
+    '<p class="hint">'+label('family')+' · '+label('method')+' · '+label('tail')+' desde '+label('annualMonth').toLowerCase()+
+    '. '+count+' de '+val('replicas')+' réplicas válidas. '+(band?'La banda muestra el IC puntual del '+confidence+
+    ' por bootstrap paramétrico.':'Se omiten los intervalos porque falló al menos la mitad de los reajustes.')+'</p>'+
+    (band && count<0.95*Number(val('replicas'))?'<p class="fitWarning">Más del 5 % de los reajustes falló. Intervalo exploratorio condicionado a los reajustes válidos. La cobertura real puede ser inferior a la nominal.</p>':'')+
+    '<div class="returnPlot">'+curve+'</div>'+
+    table(['T (años)','Estimación','Inferior · '+confidence,'Superior · '+confidence],
+      periods.map((t,i)=>[t,fmt(levels[i],3),fmt(lower[i],3),fmt(upper[i],3)]))+'</section>';
+}
+
 // Changing the displayed family, test, significance or ranking reuses the same simulations.
 function renderFits() {
   qq?.destroy();
@@ -585,13 +637,13 @@ function renderFits() {
     $('fit').querySelector('p').textContent = fit.error;
     return;
   }
-  const {ks,ad,pks,pad,nks,nad,AIC,AICc,BIC,params,levels,fitted} = fit;
+  const {ks,ad,pks,pad,nks,nad,AIC,AICc,BIC,params,fitted} = fit;
   const names = {gev:['μ','σ','k = −ξ'],lp:['μ ln','σ ln','Asimetría g de ln(X)'],ln:['μ ln','σ ln'],
     ln3:['Umbral γ','μ ln(X − γ)','σ ln(X − γ)'],pe3:['μ','σ','Asimetría g'],norm:['μ','σ']}[family];
   const decision = p=>!Number.isFinite(p)?'No concluyente':
     p<=parseInt(val('alpha'))/100?'Se rechaza H₀':'No se rechaza H₀';
   const tests = [['Kolmogorov–Smirnov · D',ks,pks,nks],['Anderson–Darling · A²',ad,pad,nad]];
-  const diagnostics = tests.map(([name,stat,p,n])=>[name,fmt(stat,5),fmt(p,4),fmt(Math.sqrt(p*(1-p)/n),3),n+'/199',decision(p)]);
+  const diagnostics = tests.map(([name,stat,p,n])=>[name,fmt(stat,5),fmt(p,4),fmt(Math.sqrt(p*(1-p)/n),3),n+'/'+val('replicas'),decision(p)]);
   const notes = [Number.isFinite(pks) && Number.isFinite(pad) && decision(pks)!==decision(pad)?
     'Las pruebas difieren. La decisión del encabezado corresponde a la prueba seleccionada.':'',
     family==='gev' && low?'Parámetros de −X.':'',
@@ -609,7 +661,7 @@ function renderFits() {
     <h2>Cuantiles observados y ajustados</h2>
     <p class="hint">Cada punto representa un año. La línea diagonal indica coincidencia entre los cuantiles del modelo y los observados, ordenados con posiciones de Weibull.</p>
     <div id="qq"></div>
-    <h2>Niveles de retorno · ${unit}</h2>${table(['2 años','5 años','10 años','20 años','50 años','100 años'],[levels.map(v=>fmt(v,3))])}
+    ${returnLevels(fit,unit)}
     <p class="hint">Probabilidad anual de ${low?'no excedencia':'excedencia'} de 1/T. Los niveles para T mayor que el registro son extrapolaciones.</p>`;
   const ordered = [...data].sort((a,b)=>a-b);
   const limits = [Math.min(...ordered,...fitted), Math.max(...ordered,...fitted)];
@@ -728,6 +780,7 @@ async function init() {
   const startMonths = {climate:'4', pq:'4'};
   const radii = {climate:'25', pq:'25'};
   options('month','Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ').map((name,i)=>[String(i+1),name]),startMonths.climate);
+  options('annualMonth',Array.from($('month').options,o=>[o.value,o.text]),'1');
   $('month').onchange = ()=>{ startMonths[tab] = val('month'); };
   $('index').onchange = indexChanged;
   $('param').onchange = ()=>{
@@ -818,12 +871,18 @@ async function buildSheet(start,end) {
     }
   }));
   const estimated = !lookup('t',station.id) && !!(records.tn && records.tx);
-  if (estimated) {
+  // Climpact defines the EHF mean as the midpoint of TX and TN when available.
+  let heatRecords = records;
+  if (records.tn && records.tx) {
     const {tn,tx} = records;
     const origin = Math.max(tn.origin,tx.origin), until = Math.min(tn.end,tx.end);
     const values = Array.from({length:1+(until-origin)/day},(_,i)=>
       (tn.values[i+(origin-tn.origin)/day]+tx.values[i+(origin-tx.origin)/day])/2);
-    records.t = {values,origin,end:until};
+    if (until>=origin) {
+      const midpoint = {values,origin,end:until};
+      if (estimated) records.t = midpoint;
+      heatRecords = {...records,t:midpoint};
+    }
   }
   const entries = new Map(), missing = new Map();
   const defs = [...$('index').options].map(o=>indices[o.value]);
@@ -843,9 +902,11 @@ async function buildSheet(start,end) {
       const absent = keys.find(k=>!records[k]);
       if (absent) throw new Error(failures[absent] || 'Falta una serie de temperatura válida.');
       const param = indexParameters.get(id) ?? def.param?.[1];
-      const result = await indexSeries(def,records,start,end,station.lat,first,last,param);
+      const midpoint = id.endsWith('_EHF') && def.period==='year' && heatRecords!==records;
+      const result = await indexSeries(def,midpoint?heatRecords:records,start,end,station.lat,first,last,param);
+      result.midpoint = midpoint;
       entries.set(id,{...result,group:group(id)});
-      if (!result.valid.length) missing.set(id,'Solo hay datos mensuales. Elige el índice para verlos.');
+      if (!result.calendar && !result.valid.length) missing.set(id,'Solo hay datos mensuales. Elige el índice para verlos.');
     } catch (error) {
       missing.set(id,error.message);
     }
@@ -865,21 +926,24 @@ async function buildSheet(start,end) {
   $('sheetMeta').textContent = display(start)+' – '+display(end)+' · Base '+first+'–'+last+
     (estimated?' · Tmedia estimada con Tmín y Tmáx':'');
   $('sheet').hidden = false;
-  const groups = [...new Set(ready.map(item=>item.group))];
-  options('familyFilter',[['','Todos ('+ready.length+')'],...groups.map(g=>[g,g+' ('+ready.filter(r=>r.group===g).length+')'])],'');
-  $('familyFilter').onchange = ()=>renderCards(ready);
+  // A reference calendar has no annual observations or trend.
+  const cards = [...entries.values()].filter(r=>r.valid.length || r.calendar);
+  const groups = [...new Set(cards.map(item=>item.group))];
+  options('familyFilter',[['','Todos ('+cards.length+')'],...groups.map(g=>[g,g+' ('+cards.filter(r=>r.group===g).length+')'])],'');
+  $('indexClass').value = '';
+  $('indexClass').onchange = $('familyFilter').onchange = ()=>renderCards(cards);
   $('trendAlpha').onchange = $('trendCorrection').onchange = ()=>{
-    renderCards(ready);
+    renderCards(cards);
     showIndex(val('index'),$('monthlyMode').getAttribute('aria-pressed')==='true');
   };
-  $('familyFilter').disabled = !ready.length;
+  $('familyFilter').disabled = !cards.length;
   $('sheetCSV').disabled = !ready.length;
   $('sheetCSV').onclick = ()=>exportSheet(ready);
-  renderCards(ready);
+  renderCards(cards);
   const reasons = new Map();
   for (const [id,reason] of missing) {
     if (!reasons.has(reason)) reasons.set(reason,[]);
-    reasons.get(reason).push(id);
+    reasons.get(reason).push(indices[id].code+' ('+indices[id].group+')');
   }
   $('unavailable').hidden = !missing.size;
   $('unavailable').open = !ready.length;
@@ -982,13 +1046,14 @@ function sparkline({annual,valid,trend}) {
 
 function renderCards(ready) {
   const group = val('familyFilter');
-  const visible = ready.filter(r=>!group || r.group===group);
+  const category = val('indexClass');
+  const visible = ready.filter(r=>(!group || r.group===group) && (!category || r.def.core===(category==='core')));
   const colors = {'Precipitación':'#18609b','Sequía':'#845518','Temperatura':'#ac481f','Olas de calor y frío':'#734695'};
   const tested = visible.filter(item=>Number.isFinite(item.trend?.p));
   const count = tested.filter(item=>significant(item.trend)).length;
   $('trendCount').textContent = sheet.trendError?'No se pudieron calcular las tendencias en R. Vuelve a calcular la ficha.':
     tested.length?count+' de '+tested.length+' tendencias significativas':'Sin series aptas para la prueba';
-  $('sheetCount').textContent = ready.length ? 'La recta de Sen en violeta es continua si la tendencia es significativa y discontinua en los demás casos. Selecciona un índice para ver la prueba de Mann–Kendall.' :
+  $('sheetCount').textContent = ready.length && !visible.length ? 'Sin resultados para estos filtros.' : ready.length ? 'La recta de Sen en violeta es continua si la tendencia es significativa y discontinua en los demás casos. Selecciona un índice para ver la prueba de Mann–Kendall.' :
     'Sin años válidos. Amplía el período o revisa la base de referencia.';
   $('cards').replaceChildren(...visible.map(item=>{
     const {def,average,valid,param} = item;
@@ -996,14 +1061,20 @@ function renderCards(ready) {
     btn.dataset.index = def.id;
     btn.style.setProperty('--accent',colors[item.group]);
     btn.setAttribute('aria-pressed',def.id===val('index'));
-    const range = valid[0][0].getUTCFullYear()+(valid.length>1?'–'+valid.at(-1)[0].getUTCFullYear():'');
-    btn.title = 'Ver evolución anual · '+def.title+' · '+range;
+    const range = item.calendar ? sheet.first+'–'+sheet.last : valid[0][0].getUTCFullYear()+(valid.length>1?'–'+valid.at(-1)[0].getUTCFullYear():'');
+    btn.title = def.group+' · '+def.title+' · '+range;
     const title = def.id==='Rnnmm'?'Días con P ≥ '+fmt(param)+' mm':
-      def.id==='TXbdTNbd'?def.title+' · ≥ '+param+' días':def.title+(def.param?' · '+fmt(param)+' °C':'');
-    btn.innerHTML = '<span class="row"><b>'+def.id+'</b><span class="count">'+valid.length+(valid.length===1?' año':' años')+' · '+range+
+      def.param?.[3]?def.title+' · '+param+' días':def.title+(def.param?' · '+fmt(param)+' °C':'');
+    btn.innerHTML = item.calendar ?
+      '<span class="row"><b>'+def.code+'</b><span class="count">'+range+'</span></span><span class="caption"></span><strong>365 días</strong><span class="count">Calendario de referencia</span>' :
+      '<span class="row"><b>'+def.code+'</b><span class="count">'+valid.length+(valid.length===1?' año':' años')+' · '+range+
       '</span></span><span class="caption"></span><span class="row"><strong>'+fmt(average,def.unit==='σ'?3:2)+
       ' <span class="unit">'+def.unit+'</span></strong>'+sparkline(item)+'</span>'+trendCard(item);
     btn.querySelector('.caption').textContent = title;
+    const badge = document.createElement('span');
+    badge.className = 'classification'+(def.core?' core':'');
+    badge.textContent = def.group;
+    btn.append(badge);
     btn.onclick = ()=>{
       $('index').value = def.id;
       indexChanged();
@@ -1021,11 +1092,11 @@ function exportSheet(ready) {
     return [sheet.station.id,def.id,def.unit,param,def.base?sheet.first:'',def.base?sheet.last:'',
             valid.length,average,...years.map(y=>values.get(y)),slopeUnit(def.unit)+'/año',
             t?.slope,t?.first,t?.level,t?.s,t?.tau,t?.p,t?.bh,val('trendAlpha'),val('trendCorrection'),
-            Number.isFinite(t?.p)?Number(significant(t)):null].map(v=>Number.isNaN(v)?'':v).join(',');
+            Number.isFinite(t?.p)?Number(significant(t)):null,def.code,def.group].map(v=>Number.isNaN(v)?'':v).join(',');
   });
   download([['codigo','indice','unidad','parametro','base_desde','base_hasta','anios_validos','media',...years,
-    'unidad_sen','pendiente_sen','primer_anio','sen_primer_anio','S','tau_b','p_mk','p_bh','alfa','ajuste','significativa'].join(','),
-            ...rows].join('\n'),sheet.station.id+'-Climdex-anual');
+    'unidad_sen','pendiente_sen','primer_anio','sen_primer_anio','S','tau_b','p_mk','p_bh','alfa','ajuste','significativa','codigo_indice','clasificacion'].join(','),
+            ...rows].join('\n'),sheet.station.id+'-indices-extremos-anual');
 }
 
 function showIndex(id,monthly=false) {
@@ -1039,6 +1110,22 @@ function showIndex(id,monthly=false) {
   const {station,estimated,first,last} = sheet;
   const {def,valid,average,param} = item;
   const {unit,period} = def;
+  if (item.calendar) {
+    $('indexTools').hidden = $('trendPanel').hidden = true;
+    $('download').hidden = false;
+    $('download').textContent = '↓ CSV';
+    $('kicker').textContent = def.code+' · '+def.group;
+    $('heading').textContent = def.title+' · '+station.name;
+    $('meta').textContent = station.id+' · Base '+first+'–'+last;
+    $('note').textContent = 'Percentil 95 en ventanas centradas de cinco días. El 29 de febrero usa el umbral del 28. Este calendario no tiene tendencia anual.';
+    draw(item.calendar,id,unit,false,false);
+    const stamp = d=>iso(d).slice(5);
+    $('summary').innerHTML = '<details><summary>Consultar los 365 umbrales</summary>'+
+      table(['Mes-día','P95 (°C)'],item.calendar.map(([d,x])=>[stamp(d),fmt(x,3)]))+'</details>';
+    $('download').onclick = ()=>download(['mes_dia,TX95t,base_desde,base_hasta,clasificacion',
+      ...item.calendar.map(([d,x])=>[stamp(d),x,first,last,def.group].join(','))].join('\n'),station.id+'-'+id);
+    return;
+  }
   monthly ||= !valid.length;
   const output = monthly ? item.monthly : item.annual;
   const stamp = date=>iso(date).slice(0,monthly?7:4);
@@ -1051,30 +1138,31 @@ function showIndex(id,monthly=false) {
   $('monthlyMode').onclick = ()=>showIndex(id,true);
   $('meanLine').hidden = monthly;
   $('meanLine').textContent = 'Media anual · '+fmt(average,4)+' '+unit;
-  $('kicker').textContent = 'Evolución '+(monthly?'mensual':'anual')+' · '+id+' / '+unit;
+  $('kicker').textContent = 'Evolución '+(monthly?'mensual':'anual')+' · '+def.code+' / '+unit+' · '+def.group;
   $('heading').textContent = def.title+' · '+station.name;
   $('meta').textContent = station.id+' · '+display(sheet.start)+' – '+display(sheet.end)+
     (period==='summer'?' · Noviembre a marzo':period==='south'?' · Julio a junio':'');
-  $('note').textContent = (estimated && def.keys.includes('t')?'Tmedia = (Tmín + Tmáx) / 2. ':'')+
+  $('note').textContent = ((estimated || item.midpoint) && def.keys.includes('t')?'Tmedia = (Tmín + Tmáx) / 2. ':'')+
     (def.base?'Referencia '+first+'–'+last+'. ':'')+(def.param?def.param[0]+' = '+param+'. ':'')+
     (id.startsWith('SP')?(monthly?'':'Media de 12 índices mensuales válidos por año. ')+
       'Acumulaciones de meses completos. Ajuste por mes con ≥10 valores de referencia. '+
       (id.startsWith('SPEI')?'ETP de Thornthwaite con índice térmico de referencia. Distribución logística generalizada.':'Gamma mixta con masa en cero.'):
     id.endsWith('p') && id.startsWith('T')?'Ventana de 5 días y bootstrap de Zhang dentro de la base.':
+    id.endsWith('_EHF') && period==='year'?'Cada EHF positivo incluye los dos días anteriores. Una ola que cruza el 1 de enero cuenta en ambos años. La severidad divide el EHF por el P85 de los EHF positivos de la base.':
     id.includes('_')?'Rachas ≥ 3 días. TX90 y TN90 usan excedencias de P90 en ventanas de 15 días. EHF y ECF usan 3 y 30 días previos.':
     period==='month'?'Los extremos, rangos y medias se calculan con las observaciones diarias de cada período.':
     'Se excluyen los años con más de 15 días sin datos. Las lagunas interrumpen las rachas.');
   const points = output.map(([date,x])=>[monthly?date:new Date(Date.UTC(date.getUTCFullYear(),0,1)),x]);
   $('trendPanel').hidden = monthly;
   if (!monthly) renderTrend(item);
-  draw(points,id,unit,!monthly,false,monthly?undefined:average,monthly?null:item.trend);
+  draw(points,def.code,unit,!monthly,false,monthly?undefined:average,monthly?null:item.trend);
   const detail = output.map(([date,x,missing])=>[stamp(date),fmt(x,4),missing]);
   const periods = monthly ? (output.length===1?' mes':' meses') : (output.length===1?' año':' años');
   $('summary').innerHTML = '<h2>'+output.filter(r=>r[1]!==null).length+' de '+output.length+periods+' con resultado</h2>'+
     '<p class="hint">Se omiten los períodos parciales. El año indica el inicio del período. El guion indica datos insuficientes o índice indefinido.</p>'+
-    table([monthly?'Mes':'Año',id+' ('+unit+')','Días no válidos'],detail);
+    table([monthly?'Mes':'Año',def.code+' ('+unit+')','Días no válidos'],detail);
   $('download').textContent = '↓ CSV';
-  $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos'+(monthly?'':',sen_estimado'),
-    ...output.map(([date,x,n])=>[stamp(date),x,n,...(monthly?[]:[fittedValue(item.trend,date)])].join(','))].join('\n'),
+  $('download').onclick = ()=>download(['periodo,'+id+' ('+unit+'),dias_no_validos'+(monthly?'':',sen_estimado')+',codigo_indice,clasificacion',
+    ...output.map(([date,x,n])=>[stamp(date),x,n,...(monthly?[]:[fittedValue(item.trend,date)]),def.code,def.group].join(','))].join('\n'),
     station.id+'-'+id+(monthly?'-mensual':'-anual'));
 }

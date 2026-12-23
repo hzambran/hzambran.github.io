@@ -2,12 +2,20 @@ import {runR} from './engine.js';
 
 // Each definition declares its daily inputs. Never mix station codes.
 export const indices = {};
+// Climpact uses R95p/R99p for amounts in mm and the TOT suffix for shares.
+const core = new Set(('FD SU ID TR GSL TXx TNx TXn TNn TN10p TX10p TN90p TX90p WSDI CSDI DTR '+
+  'Rx1day Rx5day SDII R10mm R20mm Rnnmm CDD CWD R95p R99p PRCPTOT').split(' '));
 function add(id, keys, title, unit='días', period='year', base=false, param=null) {
-  indices[id] = {id,keys:keys.split(' '),title,unit,period,base,param};
+  const [metric,source] = id.split('_');
+  const extra = ['ETR','HWM_EHF','HWA_EHF'].includes(id) || source==='ECF';
+  const code = source && !extra ? source.replace('TX','Tx').replace('TN','Tn')+'-'+metric : id;
+  const group = core.has(id)?'Climdex · núcleo':extra?'Adicional · fuera del núcleo':'Climpact · fuera del núcleo';
+  indices[id] = {id,code,group,core:core.has(id),keys:keys.split(' '),title,unit,period,base,param};
 }
 add('PRCPTOT','p','Total en días con P ≥ 1 mm','mm');
 add('Rx1day','p','Máxima precipitación diaria','mm','month');
 add('Rx5day','p','Máximo acumulado en 5 días consecutivos','mm','month');
+add('RXdday','p','Máximo acumulado en días consecutivos','mm','month',false,['Duración (días)',3,1,365]);
 add('SDII','p','Intensidad media en días con P ≥ 1 mm','mm/día');
 add('R10mm','p','Días con P ≥ 10 mm');
 add('R20mm','p','Días con P ≥ 20 mm');
@@ -37,6 +45,10 @@ for (const [code,key,name] of [['TX','tx','Tmáx'],['TN','tn','Tmín'],['TM','t'
 add('TXgt50p','tx','Tmáx > P50','%','year',true);
 add('WSDI','tx','Días en rachas ≥ 6 días con Tmáx > P90','días','year',true);
 add('CSDI','tn','Días en rachas ≥ 6 días con Tmín < P10','días','year',true);
+add('TX95t','tx','Umbral diario P95 de Tmáx','°C','calendar',true);
+add('WSDId','tx','Días en rachas con Tmáx > P90','días','year',true,['Duración mínima (días)',3,1,365]);
+add('CSDId','tn','Días en rachas con Tmín < P10','días','year',true,['Duración mínima (días)',3,1,365]);
+add('TXdTNd','tx tn','Rachas con Tmáx y Tmín sobre P95','rachas','year',true,['Duración mínima (días)',3,2,10]);
 add('DTR','tx tn','Amplitud térmica diaria media','°C','month');
 add('ETR','tx tn','Amplitud térmica extrema','°C','month');
 for (const [id,title,threshold] of [['CDDcoldn','Refrigeración',18],['GDDgrown','Crecimiento',10],['HDDheatn','Calefacción',18]])
@@ -52,8 +64,12 @@ for (const [suffix,key] of [['EHF','t'],['TX90','tx'],['TN90','tn'],['ECF','t']]
   const cold = suffix==='ECF';
   for (const [metric,name,unit] of [['N','Número','olas'],['F','Días','días'],['D','Duración máxima','días'],
                                   ['M','Temperatura media','°C'],['A','Pico de la ola más extrema','°C']])
-    add((cold?'CW':'HW')+metric+'_'+suffix,key,name+' · olas de '+(cold?'frío':'calor'),unit,cold?'year':'summer',true);
+    add((cold?'CW':'HW')+metric+'_'+suffix,key,name+' · olas de '+(cold?'frío':'calor'),unit,
+        cold || (suffix==='EHF' && 'NFD'.includes(metric))?'year':'summer',true);
 }
+for (const [metric,name,unit] of [['MD','Duración media','días'],['PI','Intensidad máxima media','°C²'],
+  ['PS','Severidad máxima media','adim.'],['LI','Carga de intensidad','°C²·día'],['LS','Carga de severidad','días']])
+  add('HW'+metric+'_EHF','t',name+' · olas de calor',unit,'year',true);
 
 const day = 86400000;
 const sum = a=>a.reduce((v,x)=>v+x,0);
@@ -124,30 +140,47 @@ function wave(rows,metric,cold) {
 }
 
 // Prepare thresholds once, independently of the analysis interval.
-function prepare(rows,base,id,key) {
+function prepare(rows,base,id,key,n) {
   if (/^R9/.test(id)) {
     const wet = base.map(d=>d.p).filter(x=>x>=1).sort((a,b)=>a-b);
     if (wet.length<10) throw new Error('La base requiere al menos 10 días húmedos.');
     return quantile(wet,Number(id.slice(1,3))/100);
   }
-  if (id==='Rx5day') {
-    for (let i=4;i<rows.length;i++) rows[i].total = sum(rows.slice(i-4,i+1).map(d=>d.p));
-  } else if (id==='TXbdTNbd') {
-    const low = thresholds(base,'tn',0.05,2), high = thresholds(base,'tx',0.05,2);
-    for (const d of rows) d.event = d.tn<low(d)[0] && d.tx<high(d)[0];
+  if (id==='TX95t') return thresholds(base,'tx',0.95,2);
+  if (id==='Rx5day' || id==='RXdday') {
+    const width = id==='Rx5day'?5:n;
+    for (let i=width-1;i<rows.length;i++) rows[i].total = sum(rows.slice(i-width+1,i+1).map(d=>d.p));
+  } else if (id==='TXbdTNbd' || id==='TXdTNd') {
+    const cold = id==='TXbdTNbd', q = cold?0.05:0.95;
+    const low = thresholds(base,'tn',q,2), high = thresholds(base,'tx',q,2);
+    for (const d of rows) d.event = cold ? d.tn<low(d)[0] && d.tx<high(d)[0] : d.tn>low(d)[0] && d.tx>high(d)[0];
   } else if (id.endsWith('HF') || id.endsWith('CF')) {
-    // Sign of EHF/ECF. The acclimatisation multiplier is always positive.
+    // EHF uses the preceding 30 days and the three days ending today.
     const cold = id.endsWith('CF');
     const limit = quantile(base.map(d=>d.x).filter(finite).sort((a,b)=>a-b),cold?0.05:0.95);
     for (let i=0;i<rows.length;i++) {
       const avg = i>=32 ? mean(rows.slice(i-2,i+1).map(d=>d.x)) : NaN;
       const prev = i>=32 ? mean(rows.slice(i-32,i-2).map(d=>d.x)) : NaN;
       const factor = (avg-limit)*Math.max(1,cold?prev-avg:avg-prev);
+      // Missing 33-day windows cannot be treated as days without heat.
       rows[i].ok = finite(factor);
       rows[i].event = cold ? factor<0 : factor>0;
+      rows[i].factor = factor;
     }
-  } else if (id.endsWith('p') || ['WSDI','CSDI'].includes(id) || id.endsWith('90')) {
-    const below = id.includes('10p') || id==='CSDI';
+    if (!cold && !['HWM_EHF','HWA_EHF'].includes(id)) {
+      // A positive EHF flags its whole three-day window. Merge overlaps.
+      for (let i=2;i<rows.length;i++) if (rows[i].factor>0) {
+        rows[i-2].event = rows[i-1].event = true;
+        rows[i-2].ok = rows[i-1].ok = true;
+      }
+      if (id==='HWPS_EHF' || id==='HWLS_EHF') {
+        const positive = base.map(d=>d.factor).filter(x=>x>0).sort((a,b)=>a-b);
+        if (!positive.length) throw new Error('La base no tiene EHF positivo para estimar la severidad.');
+        return quantile(positive,0.85);
+      }
+    }
+  } else if (id.endsWith('p') || /^[WC]SDI/.test(id) || id.endsWith('90')) {
+    const below = id.includes('10p') || id.startsWith('CSDI');
     const q = below ? 0.1 : id==='TXgt50p' ? 0.5 : 0.9;
     const limits = thresholds(base,key,q,id.endsWith('90')?7:2,id.endsWith('p'));
     for (const d of rows) if (d.ok)
@@ -160,6 +193,18 @@ function statistic(rows,id,n,threshold) {
   const xs = valid.map(d=>d.x);
   const wet = xs.filter(x=>x>=1);
   const count = test=>xs.filter(test).length;
+  if (id.endsWith('_EHF') && !['HWM_EHF','HWA_EHF'].includes(id)) {
+    const events = spells(rows,d=>d.event);
+    const lengths = events.map(e=>e.length);
+    const metric = id.split('_')[0];
+    if (metric==='HWN') return events.length;
+    if (metric==='HWF') return sum(lengths);
+    if (metric==='HWD') return Math.max(0,...lengths);
+    if (metric==='HWMD') return mean(lengths);
+    const scale = metric.endsWith('S')?threshold:1;
+    const positive = events.map(event=>event.map(d=>d.factor).filter(v=>v>0)).filter(a=>a.length);
+    return (metric.startsWith('HWP')?mean(positive.map(v=>Math.max(...v))):sum(positive.flat()))/scale;
+  }
   if (/^[HC]W._/.test(id)) return wave(rows,id[2],id.startsWith('C'));
   if (/^R9/.test(id)) {
     const total = sum(wet.filter(x=>x>threshold));
@@ -173,7 +218,7 @@ function statistic(rows,id,n,threshold) {
   if (id.includes('lt')) return count(x=>x<Number(id.split('lt')[1].replace('m','-')));
   switch (id) {
     case 'PRCPTOT': return sum(wet);
-    case 'Rx5day': return Math.max(...rows.map(d=>d.total).filter(finite));
+    case 'RXdday': case 'Rx5day': return Math.max(...rows.map(d=>d.total).filter(finite));
     case 'SDII': return mean(wet);
     case 'R10mm': return count(x=>x>=10);
     case 'R20mm': return count(x=>x>=20);
@@ -187,7 +232,8 @@ function statistic(rows,id,n,threshold) {
     case 'HDDheatn': return sum(xs.map(x=>Math.max(0,n-x)));
     case 'DTR': return mean(valid.map(d=>d.tx-d.tn));
     case 'ETR': return Math.max(...rows.map(d=>d.tx).filter(finite))-Math.min(...rows.map(d=>d.tn).filter(finite));
-    case 'TXbdTNbd': return spells(rows,d=>d.event,n).length;
+    case 'TXdTNd': case 'TXbdTNbd': return spells(rows,d=>d.event,n).length;
+    case 'WSDId': case 'CSDId': return sum(spells(rows,d=>d.event,n).map(e=>e.length));
     case 'WSDI': case 'CSDI': return sum(spells(rows,d=>d.event,6).map(e=>e.length));
     case 'GSL': {
       const start = spells(rows,d=>d.x>5,6)[0]?.[0];
@@ -251,7 +297,9 @@ export async function compute(def,columns,origin,start,end,lat,first,last,n) {
   const base = rows.filter(d=>d.year>=first && d.year<=last);
   if (def.base && (last-first<9 || base.filter(d=>d.ok).length<0.7*365.25*(last-first+1)))
     throw new Error('Elige una base de al menos 10 años con 70 % de días válidos en la estación.');
-  const threshold = prepare(rows,base,id,keys[0]);
+  const threshold = prepare(rows,base,id,keys[0],n);
+  if (period==='calendar') return Array.from({length:365},(_,doy)=>
+    [new Date(Date.UTC(2001,0,1)+doy*day),threshold({doy})[0]]);
   const groups = new Map();
   for (const d of rows) {
     const [a,b] = bounds(d,period);
@@ -307,6 +355,7 @@ export async function indexSeries(def,records,start,end,lat,first,last,param) {
   }
   const calculate = spec=>compute(spec,data,origin,start,end,lat,first,last,param);
   const native = await calculate(period==='month' ? {...def,allowEmpty:true} : def);
+  if (period==='calendar') return {def,calendar:native,annual:[],monthly:[],valid:[]};
   const monthly = period==='month' ? native : [];
   let annual = native;
   if (period==='month') {
